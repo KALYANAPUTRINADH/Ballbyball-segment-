@@ -114,7 +114,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (fullScreenView && proFeatures.includes(fullScreenView) && !isPro && !isAdmin) {
+    if (!authLoading && fullScreenView && proFeatures.includes(fullScreenView) && !isPro && !isAdmin) {
       setFullScreenView(null);
     }
     if (!authLoading && fullScreenView && adminFeatures.includes(fullScreenView) && !(user && isAdmin)) {

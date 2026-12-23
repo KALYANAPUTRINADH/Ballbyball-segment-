@@ -6,7 +6,9 @@ import {
   onAuthStateChanged, 
   signOut,
   RecaptchaVerifier,
-  signInWithPhoneNumber
+  signInWithPhoneNumber,
+  GoogleAuthProvider,
+  signInWithPopup
 } from 'firebase/auth';
 import { onMessage } from 'firebase/messaging';
 
@@ -18,6 +20,7 @@ interface AuthContextType {
   user: any | null;
   loading: boolean;
   logOut: () => Promise<void>;
+  signInWithGoogle: () => Promise<any>;
   signInWithPhone: (phoneNumber: string) => Promise<any>;
   verifyOtp: (confirmationResult: any, otp: string, username?: string) => Promise<void>;
   mockPhoneLogin: (phone: string, name: string) => Promise<void>;
@@ -33,6 +36,7 @@ const AuthContext = createContext<AuthContextType>({
   user: null,
   loading: true,
   logOut: async () => {},
+  signInWithGoogle: async () => { throw new Error('Not implemented'); },
   signInWithPhone: async () => { throw new Error('Not implemented'); },
   verifyOtp: async () => { throw new Error('Not implemented'); },
   mockPhoneLogin: async () => { throw new Error('Not implemented'); },
@@ -93,27 +97,84 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
       }
 
-      // 1. Subscribe to profile for real-time preferences and PRO status
-      const unsubscribeProfile = dbService.subscribeDoc('profiles', user.uid, async (profile) => {
+      // 1. Subscribe to profile for real-time preferences, role, and PRO status
+      let latestPrimaryProfile: any = null;
+      let hasPrimarySnapshot = false;
+      let latestSiblingPro: any = null;
+      let siblingLookupStarted = false;
+      let isEffectMounted = true;
+
+      const parseAuthDate = (raw: any): Date | null => {
+        if (!raw) return null;
+        const d =
+          typeof raw?.toDate === 'function'
+            ? raw.toDate()
+            : typeof raw?.seconds === 'number'
+            ? new Date(raw.seconds * 1000)
+            : new Date(raw);
+        return Number.isNaN(d.getTime()) ? null : d;
+      };
+
+      const isActiveProDoc = (docData: any, allowAdminImplicit: boolean, adminFlag: boolean): boolean => {
+        if (!docData) return allowAdminImplicit && adminFlag;
+        if (docData.subscription_status === 'cancelled') return false;
+        const rawFlag = docData.is_pro === true || docData.is_pro === 'true';
+        let active = rawFlag || (allowAdminImplicit && adminFlag);
+        if (active && docData.pro_expiration_date && !adminFlag) {
+          const exp = parseAuthDate(docData.pro_expiration_date);
+          if (exp && exp < new Date()) {
+            active = false;
+          }
+        }
+        return active;
+      };
+
+      const applyEffectiveProfileState = () => {
+        if (!isEffectMounted) return;
+        const profile = latestPrimaryProfile;
+        const adminPhones = ['6305605194', '8688678943'];
+        const normalizedEmail = (user.email || '').toLowerCase();
+        const emailIsAdmin = normalizedEmail === 'trinadhkalyanapu@gmail.com';
+        const phoneStr = String(user.phoneNumber || profile?.phone || latestSiblingPro?.phone || '');
+        const cleanPhoneNum = phoneStr.replace(/\D/g, '');
+        const phoneIsAdmin = adminPhones.some(
+          (p) => cleanPhoneNum.endsWith(p) || cleanPhoneNum === p || String(user.uid).includes(p)
+        );
+
         if (profile) {
           if (profile.preferences) {
             setUserPreferences(profile.preferences);
           }
-          let userIsPro = profile.is_pro === true || profile.is_pro === 'true' || (profile as any).role === 'admin';
-          if (profile.subscription_status === 'cancelled') {
-            userIsPro = false;
-          }
-          if (userIsPro && profile.pro_expiration_date) {
-            const expiryDate = new Date(profile.pro_expiration_date);
-            if (!Number.isNaN(expiryDate.getTime()) && expiryDate < new Date()) {
+          const isExplicitlyCancelled = profile.subscription_status === 'cancelled';
+          const isAdminProfile = (profile as any).role === 'admin' || emailIsAdmin || phoneIsAdmin;
+          setIsAdmin(isAdminProfile);
+
+          let userIsPro = isActiveProDoc(profile, true, isAdminProfile);
+
+          if (profile.pro_expiration_date && !isAdminProfile && (profile.is_pro === true || profile.is_pro === 'true')) {
+            const expiryDate = parseAuthDate(profile.pro_expiration_date);
+            if (expiryDate && expiryDate < new Date()) {
               userIsPro = false;
               if (profile.is_pro !== false) {
                 dbService.update('profiles', user.uid, { is_pro: false, subscription_status: 'expired' }).catch(console.error);
               }
             }
           }
+
+          if (!userIsPro && latestSiblingPro) {
+            const cancelledAt = parseAuthDate(profile.cancelled_at || profile.updated_at);
+            const siblingUpdatedAt = parseAuthDate(latestSiblingPro.updated_at);
+            const siblingStillActive = isActiveProDoc(latestSiblingPro, false, isAdminProfile);
+            if (
+              siblingStillActive &&
+              (!isExplicitlyCancelled || (siblingUpdatedAt && (!cancelledAt || siblingUpdatedAt > cancelledAt)))
+            ) {
+              userIsPro = true;
+            }
+          }
+
           setIsPro(userIsPro);
-          
+
           setUser(prev => {
             if (prev && profile.full_name && prev.displayName !== profile.full_name) {
               const updatedUser = { ...prev, displayName: profile.full_name };
@@ -126,23 +187,109 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
             return prev;
           });
-        } else {
-          setIsPro(false);
+        } else if (hasPrimarySnapshot) {
+          const isAdminUser = emailIsAdmin || phoneIsAdmin;
+          setIsAdmin(isAdminUser);
+          setIsPro(isAdminUser || Boolean(latestSiblingPro && isActiveProDoc(latestSiblingPro, false, isAdminUser)));
           setUserPreferences(null);
+        }
+      };
+
+      const lookupSiblingProOnce = async (primaryProfile: any) => {
+        if (siblingLookupStarted) return;
+        siblingLookupStarted = true;
+        try {
+          const candidates: any[] = [];
+          const emailVal = String(user.email || primaryProfile?.email || '').trim();
+          const phoneVal = String(user.phoneNumber || primaryProfile?.phone || '').trim();
+          const digits = phoneVal.replace(/\D/g, '');
+          const last10 = digits.length >= 10 ? digits.slice(-10) : '';
+
+          const queries: Promise<any>[] = [];
+          if (emailVal) {
+            queries.push(dbService.getAll('profiles', { email: emailVal }).catch(() => []));
+            if (emailVal.toLowerCase() !== emailVal) {
+              queries.push(dbService.getAll('profiles', { email: emailVal.toLowerCase() }).catch(() => []));
+            }
+          }
+          if (phoneVal) {
+            queries.push(dbService.getAll('profiles', { phone: phoneVal }).catch(() => []));
+          }
+          if (last10 && last10 !== phoneVal) {
+            queries.push(dbService.getAll('profiles', { phone: last10 }).catch(() => []));
+            const intl91 = `+91${last10}`;
+            if (intl91 !== phoneVal) {
+              queries.push(dbService.getAll('profiles', { phone: intl91 }).catch(() => []));
+            }
+          }
+
+          const mockIds = new Set<string>();
+          if (digits) mockIds.add(`mock_${digits}`);
+          if (last10) {
+            mockIds.add(`mock_${last10}`);
+            mockIds.add(`mock_91${last10}`);
+          }
+          mockIds.delete(user.uid);
+          mockIds.forEach((mid) => {
+            queries.push(dbService.get('profiles', mid).catch(() => null));
+          });
+
+          const results = await Promise.all(queries);
+          for (const res of results) {
+            if (Array.isArray(res)) {
+              candidates.push(...res);
+            } else if (res && typeof res === 'object') {
+              candidates.push(res);
+            }
+          }
+
+          const activeSiblings = candidates.filter((docItem) => {
+            const docId = String(docItem?.id || docItem?.uid || '');
+            if (!docId || docId === user.uid) return false;
+            return isActiveProDoc(docItem, false, false);
+          });
+
+          if (activeSiblings.length > 0) {
+            activeSiblings.sort((a, b) => {
+              const ta = parseAuthDate(a?.updated_at)?.getTime() || 0;
+              const tb = parseAuthDate(b?.updated_at)?.getTime() || 0;
+              return tb - ta;
+            });
+            latestSiblingPro = activeSiblings[0];
+            applyEffectiveProfileState();
+          }
+        } catch (sibErr) {
+          console.warn('Sibling Pro profile lookup failed:', sibErr);
+        }
+      };
+
+      const unsubscribeProfile = dbService.subscribeDoc('profiles', user.uid, (profile) => {
+        latestPrimaryProfile = profile;
+        hasPrimarySnapshot = true;
+        applyEffectiveProfileState();
+
+        const primaryIsActivePro = Boolean(
+          profile &&
+          (profile.is_pro === true || profile.is_pro === 'true') &&
+          profile.subscription_status !== 'cancelled'
+        );
+        if (!primaryIsActivePro && !siblingLookupStarted) {
+          lookupSiblingProOnce(profile);
         }
       });
 
-      // 2. Verify admin role via API (robust check)
+      // 2. Verify admin role via profile lookup on initial mount
       const verifyAdmin = async () => {
         try {
           const profile = await dbService.get('profiles', user.uid) as any;
           const role = profile?.role || 'user';
-          const phone = user.phoneNumber || '';
-          const cleanPhoneNum = phone.replace(/\D/g, '');
+          const phone = user.phoneNumber || profile?.phone || '';
+          const cleanPhoneNum = String(phone).replace(/\D/g, '');
           const adminPhones = ['6305605194', '8688678943'];
           const phoneIsAdmin = adminPhones.some(p => cleanPhoneNum.endsWith(p) || cleanPhoneNum === p || user.uid.includes(p));
+          const emailIsAdmin = (user.email || '').toLowerCase() === 'trinadhkalyanapu@gmail.com';
           
-          setIsAdmin(role === 'admin' || phoneIsAdmin || user.email === 'trinadhkalyanapu@gmail.com');
+          setIsAdmin(role === 'admin' || phoneIsAdmin || emailIsAdmin);
         } catch (verifyErr) {
           console.warn("Proxy verification failed", verifyErr);
         }
@@ -160,6 +307,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const interval = setInterval(fetchUserMatches, 10000);
       
       return () => {
+        isEffectMounted = false;
         unsubscribeProfile();
         clearInterval(interval);
       };
@@ -169,13 +317,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsPro(false);
       setIsAdmin(false);
     }
-  }, [user]);
+  }, [user?.uid, user?.email, user?.phoneNumber]);
 
   useEffect(() => {
-    const storedMockUser = localStorage.getItem('mock_user');
-    
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
+        localStorage.removeItem('mock_user');
         const mappedUser = {
           uid: firebaseUser.uid,
           displayName: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || '',
@@ -190,17 +337,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
         setUser(mappedUser);
         await saveUserToDb(mappedUser);
-      } else if (storedMockUser) {
-        try {
-          const parsed = JSON.parse(storedMockUser);
-          parsed.getIdToken = async () => "mock_token:" + parsed.uid;
-          setUser(parsed);
-        } catch (e) {
-          console.warn('Failed to parse mock user', e);
+      } else {
+        const storedMockUser = localStorage.getItem('mock_user');
+        if (storedMockUser) {
+          try {
+            const parsed = JSON.parse(storedMockUser);
+            parsed.getIdToken = async () => "mock_token:" + parsed.uid;
+            setUser(parsed);
+          } catch (e) {
+            console.warn('Failed to parse mock user', e);
+            setUser(null);
+          }
+        } else {
           setUser(null);
         }
-      } else {
-        setUser(null);
       }
       setLoading(false);
     });
@@ -376,6 +526,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const signInWithGoogle = async () => {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const result = await signInWithPopup(auth, provider);
+    localStorage.removeItem('mock_user');
+    localStorage.setItem('terms_accepted', 'true');
+    return result.user;
+  };
+
   const logOut = async () => {
     try {
       localStorage.removeItem('mock_user');
@@ -393,7 +552,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, userMatches, userPreferences, isPro, isAdmin, logOut, signInWithPhone, verifyOtp, mockPhoneLogin, loginWithMockUser }}>
+    <AuthContext.Provider value={{ user, loading, userMatches, userPreferences, isPro, isAdmin, logOut, signInWithGoogle, signInWithPhone, verifyOtp, mockPhoneLogin, loginWithMockUser }}>
       {children}
       <TermsConsentModal
         isOpen={showTermsModal}

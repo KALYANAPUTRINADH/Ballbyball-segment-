@@ -84,12 +84,13 @@ export function ProUpgradeModal({
   if (!isOpen) return null;
 
   const isCancelled = profile?.subscription_status === 'cancelled';
-  const hasActivePro = Boolean(isPro && !isCancelled);
+  const profileHasPro = Boolean((profile?.is_pro === true || profile?.is_pro === 'true') && !isCancelled);
+  const hasActivePro = Boolean(isPro || profileHasPro);
   const currentPlanInterval: 'monthly' | 'yearly' | null =
     hasActivePro && (profile?.plan_interval === 'monthly' || profile?.plan_interval === 'yearly')
       ? profile.plan_interval
       : hasActivePro
-      ? 'monthly'
+      ? 'yearly'
       : null;
 
   const formattedCurrentExpiry = (() => {

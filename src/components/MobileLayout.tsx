@@ -170,7 +170,14 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({ children, currentTab
                       <span className="text-teal-700 font-bold text-xs">{user?.displayName ? user.displayName.charAt(0).toUpperCase() : 'U'}</span>
                     </div>
                   )}
-                  <div className="text-sm font-medium text-gray-700 hidden lg:block">{user?.displayName ? user.displayName.split(" ")[0] : "User"}</div>
+                  <div className="text-sm font-medium text-gray-700 hidden lg:flex items-center gap-1.5">
+                    <span>{user?.displayName ? user.displayName.split(" ")[0] : "User"}</span>
+                    {(isPro || isAdmin) && (
+                      <span className="bg-gradient-to-r from-amber-200 to-yellow-400 text-yellow-950 text-[10px] font-black px-1.5 py-0.5 rounded border border-amber-300">
+                        PRO
+                      </span>
+                    )}
+                  </div>
                 </button>
              </div>
           </header>
@@ -317,12 +324,12 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({ children, currentTab
                         <div className="flex items-center space-x-3 text-gray-800">
                           <span className="bg-gradient-to-r from-amber-200 to-yellow-400 text-yellow-900 text-[10px] font-bold px-2 py-1 rounded shadow-sm">PRO</span>
                           <span className="font-bold text-sm">
-                            {isPro
+                            {(isPro || isAdmin)
                               ? 'Pro Member · Modify Plan'
                               : `PRO at ${currencyInfo.formattedMonthly}/mo, ${currencyInfo.formattedYearly}/yr`}
                           </span>
                         </div>
-                        <span className="text-xs text-gray-500">{isPro ? 'Manage' : 'No autopay'}</span>
+                        <span className="text-xs text-gray-500">{(isPro || isAdmin) ? 'Manage' : 'No autopay'}</span>
                       </div>
                     </div>
                   </div>

@@ -6,7 +6,7 @@ import { ProUpgradeModal } from './ProUpgradeModal';
 import { useToast } from './ToastContext';
 
 export function SubscriptionManagement() {
-  const { user, isPro } = useAuth();
+  const { user, isPro, isAdmin } = useAuth();
   const { showToast } = useToast();
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<any>(null);
@@ -88,25 +88,36 @@ export function SubscriptionManagement() {
     return <div className="p-6 text-center text-slate-500 animate-pulse">Loading subscription details...</div>;
   }
 
-  const formatBillingDate = (raw: any): string | null => {
+  const parseBillingDate = (raw: any): Date | null => {
     if (!raw) return null;
     const d = typeof raw?.toDate === 'function'
       ? raw.toDate()
       : typeof raw?.seconds === 'number'
       ? new Date(raw.seconds * 1000)
       : new Date(raw);
-    return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString();
+    return Number.isNaN(d.getTime()) ? null : d;
   };
 
-  const expirationDate = formatBillingDate(profile?.pro_expiration_date) || 'N/A';
+  const formatBillingDate = (raw: any): string | null => {
+    const d = parseBillingDate(raw);
+    return d ? d.toLocaleDateString() : null;
+  };
+
+  const expDateObj = parseBillingDate(profile?.pro_expiration_date);
+  const expirationDate = expDateObj ? expDateObj.toLocaleDateString() : (isAdmin ? 'Admin Access' : 'Active');
   const cancelledDate = formatBillingDate(profile?.cancelled_at);
   const isCancelled = profile?.subscription_status === 'cancelled';
-  const hasActivePro = Boolean(isPro && !isCancelled);
+  const profileNotExpired = !expDateObj || expDateObj >= new Date();
+  const profileHasPro = Boolean((profile?.is_pro === true || profile?.is_pro === 'true') && !isCancelled && profileNotExpired);
+  const hasActivePro = Boolean(isPro || profileHasPro || (isAdmin && !isCancelled));
+  const showCancelledState = Boolean(isCancelled && !hasActivePro);
   const planIntervalLabel =
     profile?.plan_interval === 'yearly'
       ? 'Yearly Plan'
       : profile?.plan_interval === 'monthly'
       ? 'Monthly Plan'
+      : profile?.payment_provider
+      ? String(profile.payment_provider)
       : null;
 
   const faqs = [
@@ -159,7 +170,7 @@ export function SubscriptionManagement() {
                   {planIntervalLabel}
                 </span>
               )}
-              {isCancelled && (
+              {showCancelledState && (
                 <span className="px-2.5 py-1 bg-red-100 text-red-700 text-xs font-bold rounded-lg border border-red-200">
                   Cancelled
                 </span>
@@ -173,7 +184,7 @@ export function SubscriptionManagement() {
             )}
             {!hasActivePro && (
               <p className="text-sm text-slate-600 mt-2">
-                {isCancelled
+                {showCancelledState
                   ? `Your subscription was cancelled${cancelledDate ? ` on ${cancelledDate}` : ''}, and Pro access has been terminated. Upgrade again to restore all premium features.`
                   : "Upgrade to Pro to unlock advanced analytics, exclusive tournaments, and more."}
               </p>

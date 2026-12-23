@@ -13,9 +13,12 @@ export function PlayerDashboard({ activeSport }: { activeSport?: string }) {
     const fetchStats = async () => {
       if (!user) return;
       try {
-        const data = await dbService.get('player_stats', user.uid || 'guest');
-        if (data) {
-          setStats(data);
+        const [playerData, perfData] = await Promise.all([
+          dbService.get('player_stats', user.uid || 'guest').catch(() => null),
+          dbService.get('performance_stats', user.uid || 'guest').catch(() => null),
+        ]);
+        if (playerData || perfData) {
+          setStats({ ...(perfData || {}), ...(playerData || {}) });
         } else {
           setStats({ matches: 0 });
         }

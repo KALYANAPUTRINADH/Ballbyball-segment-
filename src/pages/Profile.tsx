@@ -110,7 +110,7 @@ const inferPaymentMethod = (tx: any): string => {
 };
 
 const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | null) => void }) => {
-  const { user, logOut, signInWithPhone, verifyOtp, isPro, mockPhoneLogin } = useAuth();
+  const { user, logOut, signInWithGoogle, signInWithPhone, verifyOtp, isPro, isAdmin, mockPhoneLogin } = useAuth();
   const { showToast } = useToast();
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   
@@ -184,41 +184,70 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
   }, [user?.uid]);
 
   useEffect(() => {
-    const fetchDbUser = async () => {
-      if (!user) return;
-      try {
-        const data = await dbService.get('profiles', user.uid);
-        if (data) setDbUser(data);
-      } catch(e) {
-        console.warn('Error fetching user profile', e);
-      }
+    if (!user?.uid) {
+      setDbUser(null);
+      return;
+    }
+
+    let isMounted = true;
+    dbService.get('profiles', user.uid)
+      .then((data) => {
+        if (isMounted && data) setDbUser(data);
+      })
+      .catch((e) => console.warn('Error fetching user profile', e));
+
+    const unsubscribeProfile = dbService.subscribeDoc('profiles', user.uid, (data) => {
+      if (isMounted && data) setDbUser(data);
+    });
+
+    const emptyStats = {
+      matches: 0,
+      runs: 0,
+      wickets: 0,
+      highest_score: 0,
+      best_bowling: '-',
+      average: 0,
+      strike_rate: 0,
+      economy: 0
     };
-    const fetchStats = async () => {
-      if (!user) return;
-      try {
-        const data = await dbService.get('performance_stats', user.uid || 'guest');
-        if (data) {
-          setStats(data);
-        } else {
-          setStats({
-            matches: 0,
-            runs: 0,
-            wickets: 0,
-            highest_score: 0,
-            best_bowling: '-',
-            average: 0,
-            strike_rate: 0,
-            economy: 0
-          });
-        }
-      } catch (err: any) {
-        if (err.message && err.message.includes('offline')) { /* ignore */ } else { console.warn('Error fetching stats:', err); }
-      } finally {
-        setLoadingStats(false);
+
+    let perfData: any = null;
+    let playerData: any = null;
+
+    const applyMergedStats = () => {
+      if (!isMounted) return;
+      if (!perfData && !playerData) {
+        setStats(emptyStats);
+      } else {
+        setStats({
+          ...emptyStats,
+          ...(playerData || {}),
+          ...(perfData || {}),
+        });
       }
+      setLoadingStats(false);
     };
-    if (user) { fetchStats(); fetchDbUser(); }
-  }, [user]);
+
+    Promise.all([
+      dbService.get('performance_stats', user.uid).catch(() => null),
+      dbService.get('player_stats', user.uid).catch(() => null),
+    ]).then(([perf, player]) => {
+      perfData = perf || null;
+      playerData = player || null;
+      applyMergedStats();
+    });
+
+    const unsubscribePerfStats = dbService.subscribeDoc('performance_stats', user.uid, (data) => {
+      perfData = data || null;
+      applyMergedStats();
+    });
+
+    return () => {
+      isMounted = false;
+      unsubscribeProfile();
+      unsubscribePerfStats();
+    };
+  }, [user?.uid]);
 
   
   const handleSaveProfile = async () => {
@@ -592,7 +621,31 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
 
           </div>
 
-          <div className="mt-6 text-center">
+          <div className="mt-4 pt-4 border-t border-slate-100 space-y-3">
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  setLoading(true);
+                  setError('');
+                  await signInWithGoogle();
+                } catch (e: any) {
+                  setError(e?.message || 'Google sign-in failed');
+                } finally {
+                  setLoading(false);
+                }
+              }}
+              disabled={loading}
+              className="w-full py-2.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-xl text-sm font-bold transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-60"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.9 1.5l2.6-2.5C16.8 3.5 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z" />
+              </svg>
+              <span>Continue with Google</span>
+            </button>
+          </div>
+
+          <div className="mt-5 text-center">
             <button
               onClick={() => {
                 setIsLoginMode(!isLoginMode);
@@ -643,7 +696,11 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
             <div>
               <h1 className="text-2xl font-bold text-slate-900 tracking-tight flex items-center space-x-3">
                 <span>{dbUser?.full_name || dbUser?.username || user.displayName || 'Guest User'}</span>
-                {isPro && <ProBadge />}
+                {(isPro || isAdmin) && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black tracking-wider uppercase bg-gradient-to-r from-amber-300 to-yellow-500 text-amber-950 border border-amber-400 shadow-sm">
+                    {isAdmin && !isPro ? 'ADMIN PRO' : 'PRO'}
+                  </span>
+                )}
               </h1>
               {dbUser?.cricket_role && (
                 <div className="flex items-center text-slate-500 text-sm mt-1 font-medium bg-slate-100 w-max px-2 py-0.5 rounded-full">
@@ -714,7 +771,7 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
           </div>
           
           <div className="p-4">
-            {!isPro ? (
+            {!(isPro || isAdmin) ? (
               <div className="p-8 flex flex-col items-center justify-center text-center">
                 <Trophy className="w-10 h-10 text-slate-300 mb-3" />
                 <h2 className="text-xl font-bold text-slate-800 mb-2">Advanced Statistics Locked</h2>
@@ -759,19 +816,19 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
                       <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1 flex items-center justify-center">
                         Highest Score
                       </div>
-                      <div className="text-2xl font-black text-slate-800">{stats?.highestScore || 0}</div>
+                      <div className="text-2xl font-black text-slate-800">{stats?.highest_score ?? stats?.highestScore ?? 0}</div>
                     </div>
                     <div className="bg-slate-50 border border-slate-100 p-4 rounded-xl flex flex-col justify-center text-center">
                       <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1 flex items-center justify-center">
                         Batting Avg
                       </div>
-                      <div className="text-2xl font-black text-slate-800">{stats?.battingAvg || 0}</div>
+                      <div className="text-2xl font-black text-slate-800">{stats?.average ?? stats?.battingAvg ?? 0}</div>
                     </div>
                     <div className="bg-slate-50 border border-slate-100 p-4 rounded-xl flex flex-col justify-center text-center">
                       <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1 flex items-center justify-center">
                         Strike Rate
                       </div>
-                      <div className="text-2xl font-black text-slate-800">{stats?.strikeRate || 0}</div>
+                      <div className="text-2xl font-black text-slate-800">{stats?.strike_rate ?? stats?.strikeRate ?? 0}</div>
                     </div>
                     <div className="bg-slate-50 border border-slate-100 p-4 rounded-xl flex flex-col justify-center text-center">
                       <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1 flex items-center justify-center">
@@ -783,7 +840,7 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
                       <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1 flex items-center justify-center">
                         Best Bowling
                       </div>
-                      <div className="text-2xl font-black text-slate-800">{stats?.bestBowling || '-'}</div>
+                      <div className="text-2xl font-black text-slate-800">{stats?.best_bowling ?? stats?.bestBowling ?? '-'}</div>
                     </div>
                   </>
                 )}
@@ -890,7 +947,7 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
                   </>
                 )}              </div>
             )}
-            {isPro && !loadingStats && <StatBadges stats={stats} sport={statsSport} />}
+            {(isPro || isAdmin) && !loadingStats && <StatBadges stats={stats} sport={statsSport} />}
           </div>
         </div>
 
@@ -925,8 +982,8 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
                           </span>
                         </div>
                       </div>
-                      <div className="flex items-center justify-between sm:justify-end w-full sm:w-auto gap-4">
-                        <div className="text-lg font-bold text-slate-900">
+                      <div className="flex items-center justify-between sm:justify-end w-full sm:w-auto gap-2.5">
+                        <div className="text-lg font-bold text-slate-900 mr-1">
                           {formatTxCurrency(tx.amount, tx.currency)}
                         </div>
                         <button
@@ -936,6 +993,49 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
                         >
                           <Receipt className="w-4 h-4 mr-1.5" />
                           Invoice
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            try {
+                              const parsedDate = toValidDate(tx.created_at);
+                              const dateLabel = parsedDate ? parsedDate.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : 'Recent';
+                              const rawRef = String(tx.order_id || tx.id || `TX-${Date.now()}`);
+                              const invoiceNumber = rawRef.startsWith('INV-') ? rawRef : `INV-${rawRef.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 14).toUpperCase()}`;
+                              const totalNum = Number(tx.amount || 0);
+                              const safeTotal = Number.isFinite(totalNum) ? totalNum : 0;
+                              ExportService.exportInvoiceToPDF({
+                                invoiceNumber,
+                                dateLabel,
+                                status: String(tx.status || 'completed').toUpperCase(),
+                                currency: String(tx.currency || 'USD').toUpperCase(),
+                                paymentMethod: inferPaymentMethod(tx),
+                                orderId: tx.order_id || tx.id,
+                                customerName: dbUser?.full_name || dbUser?.username || user?.displayName || 'Streamlify Member',
+                                customerEmail: user?.email || dbUser?.email || '',
+                                customerPhone: user?.phoneNumber || dbUser?.phone || '',
+                                lineItems: [{
+                                  description: tx.description || 'Streamlify Pro Subscription',
+                                  qty: 1,
+                                  unitPrice: safeTotal,
+                                  total: safeTotal,
+                                }],
+                                subtotal: safeTotal,
+                                discount: 0,
+                                shipping: 0,
+                                total: safeTotal,
+                              });
+                              showToast('Invoice PDF downloaded.');
+                            } catch (err: any) {
+                              console.error('Invoice download error:', err);
+                              showToast(err?.message ? `Failed to download invoice: ${err.message}` : 'Failed to download invoice.', 'error');
+                            }
+                          }}
+                          className="flex items-center text-sm font-medium text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg transition-colors border border-slate-200"
+                          title="Download PDF Invoice"
+                        >
+                          <Download className="w-4 h-4 mr-1" />
+                          PDF
                         </button>
                       </div>
                     </div>
@@ -1232,9 +1332,15 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
                 Close
               </button>
               <button
+                type="button"
                 onClick={() => {
-                  ExportService.exportInvoiceToPDF(selectedInvoice);
-                  showToast('Invoice PDF downloaded.');
+                  try {
+                    ExportService.exportInvoiceToPDF(selectedInvoice);
+                    showToast('Invoice PDF downloaded.');
+                  } catch (err: any) {
+                    console.error('Invoice download failed:', err);
+                    showToast(err?.message ? `Failed to download invoice: ${err.message}` : 'Failed to download invoice.', 'error');
+                  }
                 }}
                 className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#d11a2a] hover:bg-red-700 transition-colors flex items-center gap-1.5 shadow-sm"
               >

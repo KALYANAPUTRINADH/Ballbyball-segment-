@@ -58,10 +58,10 @@ service cloud.firestore {
         ])
         && incoming().get('is_pro', false) is bool
         && incoming().get('subscription_status', 'active') in ['active', 'cancelled', 'expired']
-        && (!('plan_interval' in incoming()) || incoming().plan_interval in ['monthly', 'yearly'])
-        && (!('pro_expiration_date' in incoming()) || incoming().pro_expiration_date == null || (incoming().pro_expiration_date is string && incoming().pro_expiration_date.size() <= 64))
-        && (!('payment_provider' in incoming()) || (incoming().payment_provider is string && incoming().payment_provider.size() <= 64))
-        && (!('last_payment_reference' in incoming()) || (incoming().last_payment_reference is string && incoming().last_payment_reference.size() <= 128));
+        && (!('plan_interval' in incoming()) || incoming().plan_interval == null || incoming().plan_interval in ['monthly', 'yearly'])
+        && (!('pro_expiration_date' in incoming()) || incoming().pro_expiration_date == null || incoming().pro_expiration_date is timestamp || (incoming().pro_expiration_date is string && incoming().pro_expiration_date.size() <= 64))
+        && (!('payment_provider' in incoming()) || incoming().payment_provider == null || (incoming().payment_provider is string && incoming().payment_provider.size() <= 64))
+        && (!('last_payment_reference' in incoming()) || incoming().last_payment_reference == null || (incoming().last_payment_reference is string && incoming().last_payment_reference.size() <= 128));
     }
 
     match /profiles/{userId} {

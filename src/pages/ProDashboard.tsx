@@ -52,13 +52,12 @@ export const ProDashboard: React.FC<ProDashboardProps> = ({ onBack }) => {
     const unsubTournaments = dbService.subscribe('tournaments', {}, (data) => {
       if (isMounted) setTournaments(data || []);
     });
-    dbService.get('performance_stats', user.uid)
-      .then((data) => {
-        if (isMounted) setStats(data || {});
-      })
-      .catch(() => {
-        if (isMounted) setStats({});
-      });
+    Promise.all([
+      dbService.get('performance_stats', user.uid).catch(() => null),
+      dbService.get('player_stats', user.uid).catch(() => null),
+    ]).then(([perf, player]) => {
+      if (isMounted) setStats({ ...(player || {}), ...(perf || {}) });
+    });
 
     return () => {
       isMounted = false;

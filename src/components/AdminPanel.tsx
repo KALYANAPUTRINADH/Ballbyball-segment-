@@ -7,6 +7,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { dbService } from '../lib/database';
+import { auth } from '../lib/firebase';
+import { useToast } from './ToastContext';
 // Removed supabase import
 import { SportsManagement } from './SportsManagement';
 import { StoreAdminManager } from './StoreAdminManager';
@@ -14,6 +16,7 @@ import { LocationSearchInput } from './LocationSearchInput';
 
 interface AdminUser {
   id: string;
+  uid?: string;
   name?: string;
   username?: string;
   displayName?: string;
@@ -22,12 +25,71 @@ interface AdminUser {
   photo_url?: string;
   role?: string;
   is_pro?: boolean | string;
+  subscription_status?: string;
+  plan_interval?: string;
+  pro_expiration_date?: any;
+  payment_provider?: string;
   cricket_role?: string;
   date_of_birth?: string;
 }
 
+const toValidAdminDate = (raw: any): Date | null => {
+  if (!raw) return null;
+  if (typeof raw?.toDate === 'function') {
+    const d = raw.toDate();
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof raw?.seconds === 'number') {
+    const d = new Date(raw.seconds * 1000);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+const normalizePhoneDigits = (raw?: string | null): string => {
+  const digits = String(raw || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+};
+
+const findSiblingProfileIds = (
+  target: { id?: string; uid?: string; email?: string; phone?: string },
+  allProfiles: any[]
+): string[] => {
+  const targetId = String(target.id || '');
+  const targetUid = String(target.uid || '');
+  const targetEmail = String(target.email || '').trim().toLowerCase();
+  const targetPhone10 = normalizePhoneDigits(
+    target.phone || (targetId.startsWith('mock_') ? targetId.slice(5) : '')
+  );
+
+  const ids = new Set<string>();
+  for (const p of allProfiles) {
+    const pid = String(p?.id || p?.uid || '');
+    if (!pid || pid === targetId) continue;
+
+    const pUid = String(p?.uid || p?.id || '');
+    const pEmail = String(p?.email || '').trim().toLowerCase();
+    const pPhone10 = normalizePhoneDigits(
+      p?.phone || (pid.startsWith('mock_') ? pid.slice(5) : '')
+    );
+
+    const sameUid = Boolean(targetUid && pUid && pUid === targetUid);
+    const sameEmail = Boolean(targetEmail && pEmail && pEmail === targetEmail);
+    const samePhone = Boolean(
+      targetPhone10.length >= 10 && pPhone10.length >= 10 && pPhone10 === targetPhone10
+    );
+
+    if (sameUid || sameEmail || samePhone) {
+      ids.add(pid);
+    }
+  }
+  return Array.from(ids);
+};
+
 export const AdminPanel: React.FC = () => {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, signInWithGoogle } = useAuth();
+  const { showToast } = useToast();
   
   // States
   const [usersList, setUsersList] = useState<AdminUser[]>([]);
@@ -37,6 +99,10 @@ export const AdminPanel: React.FC = () => {
   
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [togglingProUserId, setTogglingProUserId] = useState<string | null>(null);
+  const [savingUser, setSavingUser] = useState(false);
+  const [editUserError, setEditUserError] = useState<string | null>(null);
+  const [signingInGoogle, setSigningInGoogle] = useState(false);
   const [activeTab, setActiveTab] = useState<'profiles' | 'transactions' | 'stats' | 'tournaments_segments' | 'sports_management' | 'store_management' | 'support_tickets'>('profiles');
   const [supportTickets, setSupportTickets] = useState<any[]>([]);
   const [ticketFilter, setTicketFilter] = useState<'all' | 'open' | 'in_progress' | 'resolved'>('all');
@@ -95,7 +161,24 @@ export const AdminPanel: React.FC = () => {
 
   const showAlert = (text: string, type: 'success' | 'error' = 'success') => {
     setAlertMsg({ type, text });
+    showToast(text, type);
     setTimeout(() => setAlertMsg(null), 5000);
+  };
+
+  const isMockAdminSession = Boolean(!auth.currentUser || user?.uid?.startsWith('mock_'));
+
+  const handleAdminGoogleSignIn = async () => {
+    try {
+      setSigningInGoogle(true);
+      await signInWithGoogle();
+      setEditUserError(null);
+      showAlert('Signed in with Google Admin session. You can now update all users.');
+      await loadData();
+    } catch (err: any) {
+      showAlert(err?.message || 'Google sign-in failed.', 'error');
+    } finally {
+      setSigningInGoogle(false);
+    }
   };
 
   const loadData = async () => {
@@ -124,10 +207,11 @@ export const AdminPanel: React.FC = () => {
           phone: prof.phone || '',
           role: prof.role || 'user',
           is_pro: (() => {
+            if (prof.subscription_status === 'cancelled') return false;
             let _pro = prof.is_pro === true || prof.is_pro === 'true';
             if (_pro && prof.pro_expiration_date) {
-              const expiry = new Date(prof.pro_expiration_date);
-              if (expiry < new Date()) {
+              const expiry = toValidAdminDate(prof.pro_expiration_date);
+              if (expiry && expiry < new Date()) {
                 _pro = false;
               }
             }
@@ -253,29 +337,126 @@ export const AdminPanel: React.FC = () => {
     .reduce((acc, tx) => acc + (parseFloat(tx.amount) || 0), 0);
   const totalAdmins = usersList.filter(u => u.role === 'admin').length;
 
+  const formatPermissionErrorMessage = (err: any) => {
+    const raw = String(err?.message || err || '');
+    if (isMockAdminSession || raw.toLowerCase().includes('permission') || raw.toLowerCase().includes('insufficient')) {
+      return isMockAdminSession
+        ? 'Your current local phone session cannot modify other users in Firebase. Click "Sign in with Google Admin" (trinadhkalyanapu@gmail.com) to grant or revoke PRO access.'
+        : 'Permission denied updating this user. Ensure your signed-in account has Admin privileges in Firebase.';
+    }
+    return 'Failed to update user records: ' + raw;
+  };
+
+  // Direct 1-click Pro toggle for any user row
+  const handleToggleUserPro = async (targetUser: AdminUser, makePro: boolean) => {
+    if (!targetUser?.id) return;
+    setTogglingProUserId(targetUser.id);
+    try {
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const existingExpiry = toValidAdminDate(targetUser.pro_expiration_date);
+      const nextExpiry = new Date();
+      nextExpiry.setFullYear(nextExpiry.getFullYear() + 1);
+      const validFutureExpiry =
+        existingExpiry && existingExpiry > now ? existingExpiry.toISOString() : nextExpiry.toISOString();
+
+      const updateFields: Record<string, any> = {
+        is_pro: makePro,
+        subscription_status: makePro ? 'active' : 'cancelled',
+        plan_interval: makePro ? (targetUser.plan_interval === 'monthly' ? 'monthly' : 'yearly') : (targetUser.plan_interval || null),
+        pro_expiration_date: makePro ? validFutureExpiry : null,
+        cancelled_at: makePro ? null : nowIso,
+        payment_provider: makePro ? (targetUser.payment_provider || 'Admin Grant') : (targetUser.payment_provider || null),
+        updated_at: nowIso,
+      };
+
+      await dbService.update('profiles', targetUser.id, updateFields);
+      const siblingIds = findSiblingProfileIds(targetUser, profilesList);
+      if (siblingIds.length > 0) {
+        await Promise.allSettled(siblingIds.map((sibId) => dbService.update('profiles', sibId, updateFields)));
+      }
+      const updatedIdSet = new Set([targetUser.id, ...siblingIds]);
+
+      setUsersList(prev =>
+        prev.map(u => (updatedIdSet.has(u.id) ? { ...u, ...updateFields, is_pro: makePro } : u))
+      );
+      setProfilesList(prev =>
+        prev.map(p => (updatedIdSet.has(p.id || p.uid) ? { ...p, ...updateFields, is_pro: makePro } : p))
+      );
+
+      showAlert(
+        makePro
+          ? `PRO access granted to "${targetUser.name || targetUser.email || targetUser.phone || targetUser.id}".`
+          : `PRO access revoked for "${targetUser.name || targetUser.email || targetUser.phone || targetUser.id}".`
+      );
+      await loadData();
+    } catch (e: any) {
+      console.error('Error toggling PRO status:', e);
+      showAlert(formatPermissionErrorMessage(e), 'error');
+    } finally {
+      setTogglingProUserId(null);
+    }
+  };
+
   // Save modified user details
   const handleSaveUser = async () => {
     if (!editingUser) return;
+    setSavingUser(true);
+    setEditUserError(null);
     try {
-      // Update in profiles table (username, full_name, phone, email, is_pro, role, etc.)
-      await dbService.update('profiles', editingUser.id, {
-        username: editingUser.name || editingUser.username,
-        full_name: editingUser.name || editingUser.full_name,
-        phone: editingUser.phone,
-        email: editingUser.email,
-        is_pro: editingUser.is_pro,
-        role: editingUser.role,
-        cricket_role: editingUser.cricket_role,
-        date_of_birth: editingUser.date_of_birth,
-        updated_at: new Date().toISOString()
-      });
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const existingExpiry = toValidAdminDate(editingUser.pro_expiration_date);
+      const nextExpiry = new Date();
+      nextExpiry.setFullYear(nextExpiry.getFullYear() + 1);
+      const validFutureExpiry =
+        existingExpiry && existingExpiry > now ? existingExpiry.toISOString() : nextExpiry.toISOString();
 
+      const nextIsPro = Boolean(editingUser.is_pro);
+      const proSyncFields: Record<string, any> = {
+        is_pro: nextIsPro,
+        subscription_status: nextIsPro ? 'active' : 'cancelled',
+        plan_interval: nextIsPro ? (editingUser.plan_interval === 'monthly' ? 'monthly' : 'yearly') : (editingUser.plan_interval || null),
+        pro_expiration_date: nextIsPro ? validFutureExpiry : null,
+        cancelled_at: nextIsPro ? null : nowIso,
+        payment_provider: nextIsPro ? (editingUser.payment_provider || 'Admin Grant') : (editingUser.payment_provider || null),
+        role: editingUser.role || 'user',
+        updated_at: nowIso
+      };
+      const updatePayload: Record<string, any> = {
+        username: editingUser.name || editingUser.username || 'User',
+        full_name: editingUser.name || editingUser.full_name || 'User',
+        phone: editingUser.phone || '',
+        email: editingUser.email || '',
+        ...proSyncFields,
+        cricket_role: editingUser.cricket_role || 'Player',
+        date_of_birth: editingUser.date_of_birth || '',
+      };
+
+      await dbService.update('profiles', editingUser.id, updatePayload);
+      const siblingIds = findSiblingProfileIds(editingUser, profilesList);
+      if (siblingIds.length > 0) {
+        await Promise.allSettled(siblingIds.map((sibId) => dbService.update('profiles', sibId, proSyncFields)));
+      }
+      const siblingSet = new Set(siblingIds);
+
+      setUsersList(prev =>
+        prev.map(u => {
+          if (u.id === editingUser.id) return { ...u, ...editingUser, ...updatePayload, is_pro: nextIsPro };
+          if (siblingSet.has(u.id)) return { ...u, ...proSyncFields, is_pro: nextIsPro };
+          return u;
+        })
+      );
       showAlert(`User record for "${editingUser.name}" updated successfully.`);
       setEditingUser(null);
-      loadData();
+      await loadData();
     } catch (e: any) {
       console.error('Error saving user:', e);
-      showAlert('Failed to update user records: ' + e.message, 'error');
+      const msg = formatPermissionErrorMessage(e);
+      setEditUserError(msg);
+      showAlert(msg, 'error');
+    } finally {
+      setSavingUser(false);
     }
   };
 
@@ -395,19 +576,42 @@ export const AdminPanel: React.FC = () => {
         created_at: new Date().toISOString()
       });
 
-      // 2. Set Pro Status in profile
-      await dbService.update('profiles', selectedUser.id, {
-        is_pro: true,
-        updated_at: new Date().toISOString()
-      });
+      const isYearlyManual = Number(newTransactionAmount) >= 2000;
+      const expiryDate = new Date();
+      if (isYearlyManual) {
+        expiryDate.setFullYear(expiryDate.getFullYear() + 1);
+      } else {
+        expiryDate.setMonth(expiryDate.getMonth() + 1);
+      }
+      const nowIso = new Date().toISOString();
 
+      // 2. Set Pro Status in profile
+      const proFields = {
+        is_pro: true,
+        subscription_status: 'active',
+        plan_interval: isYearlyManual ? 'yearly' : 'monthly',
+        pro_expiration_date: expiryDate.toISOString(),
+        cancelled_at: null,
+        payment_provider: 'Offline Admin',
+        updated_at: nowIso
+      };
+      await dbService.update('profiles', selectedUser.id, proFields);
+      const siblingIds = findSiblingProfileIds(selectedUser, profilesList);
+      if (siblingIds.length > 0) {
+        await Promise.allSettled(siblingIds.map((sibId) => dbService.update('profiles', sibId, proFields)));
+      }
+      const updatedIdSet = new Set([selectedUser.id, ...siblingIds]);
+
+      setUsersList(prev =>
+        prev.map(u => (updatedIdSet.has(u.id) ? { ...u, ...proFields } : u))
+      );
       showAlert(`Offline subscription order saved. PRO status granted to ${selectedUser.name}.`);
       setIsNewTxModalOpen(false);
       setNewTransactionUser('');
-      loadData();
+      await loadData();
     } catch (e: any) {
       console.error(e);
-      showAlert('Failed to save offline order.', 'error');
+      showAlert(formatPermissionErrorMessage(e), 'error');
     }
   };
 
@@ -648,14 +852,36 @@ export const AdminPanel: React.FC = () => {
       {alertMsg && (
         <div 
           id="admin_alert"
-          className={`fixed top-4 right-4 z-[999] flex items-center gap-2 p-4 rounded-xl shadow-lg border animate-bounce ${
+          className={`fixed top-4 right-4 z-[1100] max-w-md flex items-center gap-2 p-4 rounded-xl shadow-lg border ${
             alertMsg.type === 'success' 
               ? 'bg-emerald-50 border-emerald-200 text-emerald-800' 
               : 'bg-rose-50 border-rose-200 text-rose-800'
           }`}
         >
-          {alertMsg.type === 'success' ? <Check className="w-5 h-5 text-emerald-600" /> : <AlertTriangle className="w-5 h-5 text-rose-600" />}
+          {alertMsg.type === 'success' ? <Check className="w-5 h-5 shrink-0 text-emerald-600" /> : <AlertTriangle className="w-5 h-5 shrink-0 text-rose-600" />}
           <span className="text-sm font-semibold">{alertMsg.text}</span>
+        </div>
+      )}
+
+      {isMockAdminSession && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 md:px-8 py-3">
+          <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-amber-900 text-xs sm:text-sm">
+              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-bold">Verify Firebase Admin Session to Edit Other Users: </span>
+                <span>You signed in with a local phone shortcut, which Firebase blocks from modifying other users&apos; PRO status. Sign in with your Google Admin account to enable live updates.</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleAdminGoogleSignIn}
+              disabled={signingInGoogle}
+              className="shrink-0 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg transition-colors disabled:opacity-60"
+            >
+              {signingInGoogle ? 'Signing in...' : 'Sign in with Google Admin'}
+            </button>
+          </div>
         </div>
       )}
 
@@ -924,8 +1150,22 @@ export const AdminPanel: React.FC = () => {
                               </td>
                               <td className="p-4 text-right">
                                 <div className="flex items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleUserPro(u, !u.is_pro)}
+                                    disabled={togglingProUserId === u.id}
+                                    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors flex items-center gap-1 disabled:opacity-60 ${
+                                      u.is_pro
+                                        ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'
+                                        : 'bg-amber-500 hover:bg-amber-600 border-amber-500 text-white'
+                                    }`}
+                                    title={u.is_pro ? 'Revoke PRO Membership' : 'Grant PRO Membership'}
+                                  >
+                                    <Crown className="w-3.5 h-3.5" />
+                                    {togglingProUserId === u.id ? 'Saving...' : (u.is_pro ? 'Revoke PRO' : 'Make PRO')}
+                                  </button>
                                   <button 
-                                    onClick={() => setEditingUser(u)}
+                                    onClick={() => { setEditUserError(null); setEditingUser(u); }}
                                     className="p-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-600 rounded-lg hover:text-slate-900 transition-colors"
                                     title="Edit Profile"
                                   >
@@ -1011,9 +1251,22 @@ export const AdminPanel: React.FC = () => {
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2 pt-2 border-t border-slate-100 justify-end">
+                          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 justify-end">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleUserPro(u, !u.is_pro)}
+                              disabled={togglingProUserId === u.id}
+                              className={`flex items-center gap-1 px-3 py-1.5 font-bold rounded-lg text-xs border transition-colors disabled:opacity-60 ${
+                                u.is_pro
+                                  ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'
+                                  : 'bg-amber-500 hover:bg-amber-600 border-amber-500 text-white'
+                              }`}
+                            >
+                              <Crown className="w-3.5 h-3.5" />
+                              {togglingProUserId === u.id ? 'Saving...' : (u.is_pro ? 'Revoke PRO' : 'Make PRO')}
+                            </button>
                             <button 
-                              onClick={() => setEditingUser(u)}
+                              onClick={() => { setEditUserError(null); setEditingUser(u); }}
                               className="flex items-center gap-1 px-3 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 font-semibold rounded-lg text-xs"
                             >
                               <Edit className="w-3.5 h-3.5" />
@@ -1781,6 +2034,24 @@ export const AdminPanel: React.FC = () => {
             </div>
             
             <div className="p-6 space-y-4 max-h-[70vh] overflow-y-auto">
+              {editUserError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 space-y-2">
+                  <div className="font-semibold flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span>{editUserError}</span>
+                  </div>
+                  {isMockAdminSession && (
+                    <button
+                      type="button"
+                      onClick={handleAdminGoogleSignIn}
+                      disabled={signingInGoogle}
+                      className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-lg text-xs"
+                    >
+                      {signingInGoogle ? 'Signing in...' : 'Sign in with Google Admin'}
+                    </button>
+                  )}
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Full Name (Username)</label>
                 <input 
@@ -1820,6 +2091,7 @@ export const AdminPanel: React.FC = () => {
                     onChange={e => setEditingUser({ ...editingUser, cricket_role: e.target.value })}
                     className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#d11a2a] text-sm"
                   >
+                    <option value="Player">Player</option>
                     <option value="Batsman">Batsman</option>
                     <option value="Bowler">Bowler</option>
                     <option value="All-Rounder">All-Rounder</option>
@@ -1849,6 +2121,7 @@ export const AdminPanel: React.FC = () => {
                     </div>
                   </div>
                   <button 
+                    type="button"
                     onClick={() => setEditingUser({ ...editingUser, is_pro: !editingUser.is_pro })}
                     className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all ${
                       editingUser.is_pro 
@@ -1869,6 +2142,7 @@ export const AdminPanel: React.FC = () => {
                     </div>
                   </div>
                   <button 
+                    type="button"
                     onClick={() => setEditingUser({ ...editingUser, role: editingUser.role === 'admin' ? 'user' : 'admin' })}
                     className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all ${
                       editingUser.role === 'admin' 
@@ -1884,16 +2158,20 @@ export const AdminPanel: React.FC = () => {
 
             <div className="p-6 bg-slate-50 border-t border-slate-150 flex gap-3">
               <button 
-                onClick={() => setEditingUser(null)}
-                className="flex-1 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 font-semibold rounded-xl text-sm transition-all"
+                type="button"
+                onClick={() => { setEditingUser(null); setEditUserError(null); }}
+                disabled={savingUser}
+                className="flex-1 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 font-semibold rounded-xl text-sm transition-all disabled:opacity-60"
               >
                 Cancel
               </button>
               <button 
+                type="button"
                 onClick={handleSaveUser}
-                className="flex-1 py-2 bg-[#d11a2a] hover:bg-[#b01420] text-white font-bold rounded-xl text-sm transition-all shadow-md shadow-[#d11a2a]/10"
+                disabled={savingUser}
+                className="flex-1 py-2 bg-[#d11a2a] hover:bg-[#b01420] text-white font-bold rounded-xl text-sm transition-all shadow-md shadow-[#d11a2a]/10 disabled:opacity-60"
               >
-                Save Record Changes
+                {savingUser ? 'Saving...' : 'Save Record Changes'}
               </button>
             </div>
           </div>
