@@ -105,10 +105,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
           if (userIsPro && profile.pro_expiration_date) {
             const expiryDate = new Date(profile.pro_expiration_date);
-            if (expiryDate < new Date()) {
+            if (!Number.isNaN(expiryDate.getTime()) && expiryDate < new Date()) {
               userIsPro = false;
               if (profile.is_pro !== false) {
-                 dbService.update('profiles', user.uid, { is_pro: false, subscription_status: 'expired' }).catch(console.error);
+                dbService.update('profiles', user.uid, { is_pro: false, subscription_status: 'expired' }).catch(console.error);
               }
             }
           }
@@ -120,19 +120,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               if (updatedUser.uid?.startsWith('mock_') || updatedUser.getIdToken?.toString().includes('mock_token')) {
                 localStorage.setItem('mock_user', JSON.stringify({
                   ...updatedUser,
-                  // Remove getIdToken function before stringifying, although JSON.stringify ignores functions
                 }));
               }
               return updatedUser;
             }
             return prev;
           });
+        } else {
+          setIsPro(false);
+          setUserPreferences(null);
         }
       });
 
       // 2. Verify admin role via API (robust check)
-      
-      
       const verifyAdmin = async () => {
         try {
           const profile = await dbService.get('profiles', user.uid) as any;
@@ -148,7 +148,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       };
       verifyAdmin();
-
 
       // 3. Fetch user matches
       const fetchUserMatches = async () => {
@@ -168,7 +167,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUserMatches([]);
       setUserPreferences(null);
       setIsPro(false);
-      setIsAdmin(false);
       setIsAdmin(false);
     }
   }, [user]);

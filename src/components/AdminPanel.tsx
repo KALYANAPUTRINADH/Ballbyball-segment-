@@ -3,7 +3,7 @@ import {
   Users, Shield, Trash2, Edit, Search, Plus, CreditCard, Activity, Check, X, 
   ChevronRight, RefreshCw, UserCheck, Crown, AlertTriangle, Filter, DollarSign,
   TrendingUp, Award, MapPin, Calendar, Smartphone, Mail, ShieldAlert,
-  Trophy, Film, Clock, Play, ChevronLeft, ShoppingBag
+  Trophy, Film, Clock, Play, ChevronLeft, ShoppingBag, LifeBuoy, MessageSquare, Send
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { dbService } from '../lib/database';
@@ -37,7 +37,12 @@ export const AdminPanel: React.FC = () => {
   
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [activeTab, setActiveTab] = useState<'profiles' | 'transactions' | 'stats' | 'tournaments_segments' | 'sports_management' | 'store_management'>('profiles');
+  const [activeTab, setActiveTab] = useState<'profiles' | 'transactions' | 'stats' | 'tournaments_segments' | 'sports_management' | 'store_management' | 'support_tickets'>('profiles');
+  const [supportTickets, setSupportTickets] = useState<any[]>([]);
+  const [ticketFilter, setTicketFilter] = useState<'all' | 'open' | 'in_progress' | 'resolved'>('all');
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [savingTicketId, setSavingTicketId] = useState<string | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<{ title: string; message: string; confirmLabel?: string; onConfirm: () => Promise<void> | void } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | 'admin' | 'user'>('all');
   const [proFilter, setProFilter] = useState<'all' | 'pro' | 'free'>('all');
@@ -188,6 +193,21 @@ export const AdminPanel: React.FC = () => {
         finalMatches = mergedMatches;
       }
       setMatches(finalMatches);
+
+      try {
+        const ticketRows = await dbService.getAll('support_tickets') || [];
+        const sortedTickets = [...ticketRows].sort((a: any, b: any) =>
+          new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+        );
+        setSupportTickets(sortedTickets);
+        const draftMap: Record<string, string> = {};
+        sortedTickets.forEach((t: any) => {
+          draftMap[t.id] = t.admin_reply || '';
+        });
+        setReplyDrafts(draftMap);
+      } catch (ticketErr) {
+        console.warn('Failed to load support tickets', ticketErr);
+      }
       
     } catch (error: any) {
       console.error('Failed to load admin panel data:', error);
@@ -260,14 +280,9 @@ export const AdminPanel: React.FC = () => {
   };
 
   // Delete User completely
-  const handleDeleteUser = async (userId: string, userName: string) => {
-    if (!window.confirm(`CRITICAL ACTION!\nAre you sure you want to completely delete "${userName || 'this user'}"?\nThis will purge all profiles, tournament listings, stats, and records for this user.`)) {
-      return;
-    }
-
+  const executeDeleteUser = async (userId: string, userName: string) => {
     try {
       setRefreshing(true);
-      // Deletions across all possible related tables
       const tablesToDeleteFrom = [
         'profiles',
         'performance_stats',
@@ -284,7 +299,6 @@ export const AdminPanel: React.FC = () => {
         }
       }
 
-      // Cleanup looking_posts (search by author_id)
       try {
         const posts = await dbService.getAll('looking_posts', { author_id: userId });
         if (Array.isArray(posts)) {
@@ -304,6 +318,15 @@ export const AdminPanel: React.FC = () => {
     } finally {
       setRefreshing(false);
     }
+  };
+
+  const handleDeleteUser = (userId: string, userName: string) => {
+    setConfirmDialog({
+      title: 'Purge User Account',
+      message: `Are you sure you want to completely delete "${userName || 'this user'}"? This will purge all profiles, tournament listings, stats, and records for this user.`,
+      confirmLabel: 'Purge User',
+      onConfirm: () => executeDeleteUser(userId, userName)
+    });
   };
 
   // Save Performance Stats
@@ -424,20 +447,26 @@ export const AdminPanel: React.FC = () => {
     }
   };
 
-  const handleDeleteTournament = async (id: any) => {
-    if (!window.confirm("Are you sure you want to delete this tournament?")) return;
-    try {
-      const updatedTours = tournaments.filter(t => t.id !== id);
-      setTournaments(updatedTours);
-      localStorage.setItem('admin_tournaments', JSON.stringify(updatedTours));
-      try {
-        await dbService.remove('tournaments', String(id));
-      } catch (err) {}
-      showAlert("Tournament deleted successfully.");
-    } catch (err) {
-      console.error(err);
-      showAlert('Failed to delete tournament.', 'error');
-    }
+  const handleDeleteTournament = (id: any) => {
+    setConfirmDialog({
+      title: 'Delete Tournament',
+      message: 'Are you sure you want to delete this tournament? This action cannot be undone.',
+      confirmLabel: 'Delete Tournament',
+      onConfirm: async () => {
+        try {
+          const updatedTours = tournaments.filter(t => t.id !== id);
+          setTournaments(updatedTours);
+          localStorage.setItem('admin_tournaments', JSON.stringify(updatedTours));
+          try {
+            await dbService.remove('tournaments', String(id));
+          } catch (err) {}
+          showAlert("Tournament deleted successfully.");
+        } catch (err) {
+          console.error(err);
+          showAlert('Failed to delete tournament.', 'error');
+        }
+      }
+    });
   };
 
   const handleSaveMatch = async (e: React.FormEvent) => {
@@ -488,23 +517,29 @@ export const AdminPanel: React.FC = () => {
     }
   };
 
-  const handleDeleteMatch = async (id: any) => {
-    if (!window.confirm("Are you sure you want to delete this match stream/feed? All segments will be removed.")) return;
-    try {
-      const updatedMatches = matches.filter(m => m.id !== id);
-      setMatches(updatedMatches);
-      localStorage.setItem('admin_matches', JSON.stringify(updatedMatches));
-      try {
-        await dbService.remove('matches', String(id));
-      } catch (err) {}
-      showAlert("Match stream/feed deleted successfully.");
-      if (selectedMatchForSegments?.id === id) {
-        setSelectedMatchForSegments(null);
+  const handleDeleteMatch = (id: any) => {
+    setConfirmDialog({
+      title: 'Delete Match Stream',
+      message: 'Are you sure you want to delete this match stream/feed? All associated segments will be removed.',
+      confirmLabel: 'Delete Match',
+      onConfirm: async () => {
+        try {
+          const updatedMatches = matches.filter(m => m.id !== id);
+          setMatches(updatedMatches);
+          localStorage.setItem('admin_matches', JSON.stringify(updatedMatches));
+          try {
+            await dbService.remove('matches', String(id));
+          } catch (err) {}
+          showAlert("Match stream/feed deleted successfully.");
+          if (selectedMatchForSegments?.id === id) {
+            setSelectedMatchForSegments(null);
+          }
+        } catch (err) {
+          console.error(err);
+          showAlert('Failed to delete match stream.', 'error');
+        }
       }
-    } catch (err) {
-      console.error(err);
-      showAlert('Failed to delete match stream.', 'error');
-    }
+    });
   };
 
   const handleSaveSegment = (e: React.FormEvent) => {
@@ -544,27 +579,52 @@ export const AdminPanel: React.FC = () => {
 
   const handleDeleteSegment = (segId: any) => {
     if (!selectedMatchForSegments) return;
-    if (!window.confirm("Are you sure you want to delete this segment?")) return;
-    try {
-      const currentDeliveries = selectedMatchForSegments.deliveries || [];
-      const updatedDeliveries = currentDeliveries.filter((d: any) => d.id !== segId);
-      
-      const updatedMatch = { ...selectedMatchForSegments, deliveries: updatedDeliveries };
-      const updatedMatches = matches.map(m => m.id === selectedMatchForSegments.id ? updatedMatch : m);
-      setMatches(updatedMatches);
-      localStorage.setItem('admin_matches', JSON.stringify(updatedMatches));
-      setSelectedMatchForSegments(updatedMatch);
-      showAlert("Video segment deleted successfully.");
+    setConfirmDialog({
+      title: 'Delete Video Segment',
+      message: 'Are you sure you want to delete this video segment?',
+      confirmLabel: 'Delete Segment',
+      onConfirm: () => {
+        try {
+          const currentDeliveries = selectedMatchForSegments.deliveries || [];
+          const updatedDeliveries = currentDeliveries.filter((d: any) => d.id !== segId);
+          
+          const updatedMatch = { ...selectedMatchForSegments, deliveries: updatedDeliveries };
+          const updatedMatches = matches.map(m => m.id === selectedMatchForSegments.id ? updatedMatch : m);
+          setMatches(updatedMatches);
+          localStorage.setItem('admin_matches', JSON.stringify(updatedMatches));
+          setSelectedMatchForSegments(updatedMatch);
+          showAlert("Video segment deleted successfully.");
 
-      // Try DB sync
-      try {
-        dbService.update('matches', String(selectedMatchForSegments.id), {
-          deliveries: updatedDeliveries
-        });
-      } catch (err) {}
-    } catch (err) {
-      console.error(err);
-      showAlert('Failed to delete segment.', 'error');
+          try {
+            dbService.update('matches', String(selectedMatchForSegments.id), {
+              deliveries: updatedDeliveries
+            });
+          } catch (err) {}
+        } catch (err) {
+          console.error(err);
+          showAlert('Failed to delete segment.', 'error');
+        }
+      }
+    });
+  };
+
+  const handleUpdateTicket = async (ticket: any, newStatus: string) => {
+    setSavingTicketId(ticket.id);
+    try {
+      const reply = (replyDrafts[ticket.id] ?? ticket.admin_reply ?? '').trim();
+      const updatedAt = new Date().toISOString();
+      await dbService.update('support_tickets', ticket.id, {
+        status: newStatus,
+        admin_reply: reply,
+        updated_at: updatedAt
+      });
+      setSupportTickets(prev => prev.map(t => t.id === ticket.id ? { ...t, status: newStatus, admin_reply: reply, updated_at: updatedAt } : t));
+      showAlert(`Ticket ${ticket.ticket_number || ticket.id} updated (${newStatus.replace('_', ' ')}).`);
+    } catch (err: any) {
+      console.error('Failed to update support ticket:', err);
+      showAlert(err?.message || 'Failed to update support ticket.', 'error');
+    } finally {
+      setSavingTicketId(null);
     }
   };
 
@@ -733,6 +793,17 @@ export const AdminPanel: React.FC = () => {
           >
             <ShoppingBag className="w-4 h-4" />
             Store &amp; Gear
+          </button>
+          <button 
+            onClick={() => setActiveTab('support_tickets')}
+            className={`flex-1 py-3 px-4 font-semibold text-sm rounded-lg transition-all flex items-center justify-center gap-2 whitespace-nowrap shrink-0 ${
+              activeTab === 'support_tickets' 
+                ? 'bg-[#d11a2a] text-white shadow-sm' 
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <LifeBuoy className="w-4 h-4" />
+            Support Tickets ({supportTickets.filter(t => t.status === 'open').length})
           </button>
         </div>
 
@@ -1587,6 +1658,109 @@ export const AdminPanel: React.FC = () => {
             )}
             {activeTab === 'store_management' && (
               <StoreAdminManager embedded />
+            )}
+            {activeTab === 'support_tickets' && (
+              <div className="space-y-4">
+                <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                      <LifeBuoy className="w-5 h-5 text-[#d11a2a]" />
+                      Customer Support Tickets
+                    </h2>
+                    <p className="text-xs text-slate-500">Review Help Center and Contact inquiries from users and send official responses.</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {(['all', 'open', 'in_progress', 'resolved'] as const).map((statusKey) => (
+                      <button
+                        key={statusKey}
+                        type="button"
+                        onClick={() => setTicketFilter(statusKey)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition-colors ${
+                          ticketFilter === statusKey
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        {statusKey.replace('_', ' ')} ({statusKey === 'all' ? supportTickets.length : supportTickets.filter(t => t.status === statusKey).length})
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {supportTickets.filter(t => ticketFilter === 'all' || t.status === ticketFilter).length === 0 ? (
+                  <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-slate-500">
+                    <MessageSquare className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+                    <p className="font-semibold text-slate-700">No support tickets in this view</p>
+                    <p className="text-xs text-slate-400 mt-1">Inquiries submitted via Help Center or Contact Support will appear here.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {supportTickets
+                      .filter(t => ticketFilter === 'all' || t.status === ticketFilter)
+                      .map((ticket) => (
+                        <div key={ticket.id} className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-3">
+                          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2 mb-1">
+                                <span className="text-xs font-mono font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
+                                  {ticket.ticket_number || ticket.id}
+                                </span>
+                                <span className="text-xs font-semibold text-slate-600">{ticket.category || 'General'}</span>
+                                <span className={`text-[11px] font-bold uppercase px-2 py-0.5 rounded ${
+                                  ticket.status === 'resolved'
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : ticket.status === 'in_progress'
+                                      ? 'bg-amber-50 text-amber-700'
+                                      : 'bg-rose-50 text-rose-700'
+                                }`}>
+                                  {String(ticket.status || 'open').replace('_', ' ')}
+                                </span>
+                              </div>
+                              <h3 className="text-base font-bold text-slate-900">{ticket.subject}</h3>
+                              <p className="text-xs text-slate-500 mt-0.5">
+                                From {ticket.user_name || 'User'} ({ticket.user_email || ticket.user_id}) · {ticket.created_at ? new Date(ticket.created_at).toLocaleString() : 'Just now'}
+                              </p>
+                            </div>
+                          </div>
+
+                          <p className="text-sm text-slate-700 whitespace-pre-wrap bg-slate-50 p-3.5 rounded-lg border border-slate-100">
+                            {ticket.message}
+                          </p>
+
+                          <div className="space-y-2 pt-1">
+                            <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">Admin Response</label>
+                            <textarea
+                              rows={2}
+                              value={replyDrafts[ticket.id] ?? ''}
+                              onChange={e => setReplyDrafts(prev => ({ ...prev, [ticket.id]: e.target.value }))}
+                              placeholder="Write an official response for the user..."
+                              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#d11a2a]"
+                            />
+                            <div className="flex flex-wrap items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                disabled={savingTicketId === ticket.id}
+                                onClick={() => handleUpdateTicket(ticket, 'in_progress')}
+                                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition-colors disabled:opacity-50"
+                              >
+                                Mark In Progress
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingTicketId === ticket.id}
+                                onClick={() => handleUpdateTicket(ticket, 'resolved')}
+                                className="px-4 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                              >
+                                <Send className="w-3.5 h-3.5" />
+                                Save Reply &amp; Resolve
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
             )}
           </>
         )}
@@ -2522,6 +2696,43 @@ export const AdminPanel: React.FC = () => {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* CONFIRMATION MODAL */}
+      {confirmDialog && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[1000] flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden border border-slate-200">
+            <div className="p-6">
+              <div className="flex items-center gap-3 mb-3">
+                <div className="w-10 h-10 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <h3 className="text-lg font-bold text-slate-900">{confirmDialog.title}</h3>
+              </div>
+              <p className="text-sm text-slate-600 leading-relaxed">{confirmDialog.message}</p>
+            </div>
+            <div className="p-4 bg-slate-50 border-t border-slate-100 flex gap-3">
+              <button
+                type="button"
+                onClick={() => setConfirmDialog(null)}
+                className="flex-1 py-2.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 font-semibold rounded-xl text-sm transition-all"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const action = confirmDialog.onConfirm;
+                  setConfirmDialog(null);
+                  await action();
+                }}
+                className="flex-1 py-2.5 bg-[#d11a2a] hover:bg-rose-700 text-white font-bold rounded-xl text-sm transition-all"
+              >
+                {confirmDialog.confirmLabel || 'Confirm'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

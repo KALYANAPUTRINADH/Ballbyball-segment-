@@ -10,6 +10,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../components/ToastContext';
 import { StoreService } from '../services/StoreService';
 import { generateQrDataUrl, resolveAccountQrPayload, buildPayPalLink } from '../utils/paymentQr';
+import { loadRazorpaySdk } from '../lib/razorpay';
 import {
   STORE_HERO_IMAGE,
   STORE_PRIMARY_DOMAINS,
@@ -1720,7 +1721,12 @@ export default function Store({ setFullScreenView }: StoreProps) {
             description: `Quick Buy: ${quickBuyProduct.name} x${quickBuyQty}`,
           }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.error) {
+          showToast(data.error || 'Stripe card checkout is not configured. Please choose Razorpay, UPI, or Bank Transfer.', 'error');
+          setQuickBuyPlacing(false);
+          return;
+        }
         await finalizeQuickBuyOrder(quickBuyProduct, 'stripe', 'paid', {
           receiving_account_id: activeStripeAccount?.id,
           receiving_account_label: activeStripeAccount?.label || 'Primary Stripe Payout',
@@ -1742,6 +1748,7 @@ export default function Store({ setFullScreenView }: StoreProps) {
         const configRes = await fetch('/api/config');
         const configData = configRes.ok ? await configRes.json() : {};
         const rzpKey = activeRazorpayAccount?.razorpay_key_id || configData.razorpayKeyId;
+        await loadRazorpaySdk();
         const res = await fetch('/api/payments/razorpay/create-order', {
           method: 'POST',
           headers: {
@@ -1757,12 +1764,12 @@ export default function Store({ setFullScreenView }: StoreProps) {
             razorpayKeyId: activeRazorpayAccount?.razorpay_key_id,
           }),
         });
-        const data = await res.json();
-        if ((data.orderId || data.customKeyId) && rzpKey && (window as any).Razorpay) {
+        const data = await res.json().catch(() => ({}));
+        if ((data.orderId || data.customKeyId || rzpKey) && (window as any).Razorpay) {
           const targetSnap = quickBuyProduct;
           const rzp = new (window as any).Razorpay({
             key: data.customKeyId || rzpKey,
-            amount: data.amount,
+            amount: data.amount || totalInr * 100,
             currency: 'INR',
             name: 'Streamlify Store Quick Buy',
             description: `${targetSnap.name} x${quickBuyQty}`,
@@ -1783,10 +1790,7 @@ export default function Store({ setFullScreenView }: StoreProps) {
           });
           rzp.open();
         } else {
-          await finalizeQuickBuyOrder(quickBuyProduct, 'razorpay', 'paid', {
-            receiving_account_id: activeRazorpayAccount?.id,
-            receiving_account_label: activeRazorpayAccount?.label || 'Primary Razorpay',
-          });
+          showToast('Razorpay SDK could not be loaded. Please try UPI QR or Direct Bank Transfer.', 'error');
         }
       }
     } catch (err: any) {
@@ -1898,7 +1902,12 @@ export default function Store({ setFullScreenView }: StoreProps) {
             description: `Streamlify Store (${cartCount} items)`,
           }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.error) {
+          showToast(data.error || 'Stripe card checkout is not configured. Please select Razorpay, UPI, or Bank Transfer.', 'error');
+          setPlacingOrder(false);
+          return;
+        }
         await finalizeOrderRecord('stripe', 'paid', {
           receiving_account_id: activeStripeAccount?.id,
           receiving_account_label: activeStripeAccount?.label || 'Primary Stripe Payout',
@@ -1920,6 +1929,7 @@ export default function Store({ setFullScreenView }: StoreProps) {
         const configRes = await fetch('/api/config');
         const configData = configRes.ok ? await configRes.json() : {};
         const rzpKey = activeRazorpayAccount?.razorpay_key_id || configData.razorpayKeyId;
+        await loadRazorpaySdk();
         const res = await fetch('/api/payments/razorpay/create-order', {
           method: 'POST',
           headers: {
@@ -1935,11 +1945,11 @@ export default function Store({ setFullScreenView }: StoreProps) {
             razorpayKeyId: activeRazorpayAccount?.razorpay_key_id,
           }),
         });
-        const data = await res.json();
-        if ((data.orderId || data.customKeyId) && rzpKey && (window as any).Razorpay) {
+        const data = await res.json().catch(() => ({}));
+        if ((data.orderId || data.customKeyId || rzpKey) && (window as any).Razorpay) {
           const rzp = new (window as any).Razorpay({
             key: data.customKeyId || rzpKey,
-            amount: data.amount,
+            amount: data.amount || totalInr * 100,
             currency: 'INR',
             name: 'Streamlify Store',
             description: `Gear Order (${cartCount} items)`,
@@ -1960,10 +1970,7 @@ export default function Store({ setFullScreenView }: StoreProps) {
           });
           rzp.open();
         } else {
-          await finalizeOrderRecord('razorpay', 'paid', {
-            receiving_account_id: activeRazorpayAccount?.id,
-            receiving_account_label: activeRazorpayAccount?.label || 'Primary Razorpay',
-          });
+          showToast('Razorpay SDK could not be loaded. Please try UPI QR or Direct Bank Transfer.', 'error');
         }
       }
     } catch (err: any) {

@@ -16,7 +16,7 @@ export default function PrivacyPolicy() {
         <div className="space-y-4 text-sm leading-relaxed">
           <p><strong>Effective Date:</strong> {new Date().toLocaleDateString()}</p>
           <h2 className="text-lg font-bold mt-6 mb-2">1. Introduction</h2>
-          <p>Welcome to Cricket Delivery. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you use our mobile and web application. Please read this privacy policy carefully.</p>
+          <p>Welcome to Streamlify. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you use our mobile and web application. Please read this privacy policy carefully.</p>
           
           <h2 className="text-lg font-bold mt-6 mb-2">2. Information We Collect</h2>
           <p>We may collect information about you in a variety of ways. The information we may collect includes:</p>

@@ -13,7 +13,10 @@
 
       gtag('config', 'G-DQVJ6SR475');
     </script>
-    <title>STREAMLIFY</title>
+    <title>Streamlify</title>
+    <meta name="description" content="An AI-powered cricket scoring and live streaming platform with a Pro notification center for subscription renewal and advanced analytics alerts, live ball-by-ball scoring, tournament management, and video segmentation." />
+    <meta property="og:title" content="Streamlify" />
+    <meta property="og:description" content="An AI-powered cricket scoring and live streaming platform with a Pro notification center for subscription renewal and advanced analytics alerts, live ball-by-ball scoring, tournament management, and video segmentation." />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -51,21 +54,30 @@
         }
       }, true);
       // Suppress benign Vite WebSocket errors logged directly to console
+      function safeExtractMessage(arg) {
+        try {
+          if (typeof arg === 'string') return arg.toLowerCase();
+          if (arg && typeof arg === 'object' && typeof arg.message === 'string') return arg.message.toLowerCase();
+          return String(arg).toLowerCase();
+        } catch (e) {
+          return '';
+        }
+      }
       var origError = console.error;
       console.error = function() {
-        var msg = typeof arguments[0] === 'string' ? arguments[0].toLowerCase() : String(arguments[0]?.message || arguments[0]).toLowerCase();
+        var msg = safeExtractMessage(arguments[0]);
         if (msg.indexOf('websocket') !== -1 || msg.indexOf('failed to connect') !== -1) return;
         origError.apply(console, arguments);
       };
       var origWarn = console.warn;
       console.warn = function() {
-        var msg = typeof arguments[0] === 'string' ? arguments[0].toLowerCase() : String(arguments[0]?.message || arguments[0]).toLowerCase();
+        var msg = safeExtractMessage(arguments[0]);
         if (msg.indexOf('websocket') !== -1 || msg.indexOf('failed to connect') !== -1) return;
         origWarn.apply(console, arguments);
       };
       var origLog = console.log;
       console.log = function() {
-        var msg = typeof arguments[0] === 'string' ? arguments[0].toLowerCase() : String(arguments[0]?.message || arguments[0]).toLowerCase();
+        var msg = safeExtractMessage(arguments[0]);
         if (msg.indexOf('websocket') !== -1 || msg.indexOf('failed to connect') !== -1) return;
         origLog.apply(console, arguments);
       };

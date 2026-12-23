@@ -78,7 +78,9 @@
     "youtube-ext": "^1.1.25"
   },
   "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@types/lz-string": "^1.5.0",
-    "@types/ws": "^8.18.1"
+    "@types/ws": "^8.18.1",
+    "eslint": "^10.17.0"
   }
 }

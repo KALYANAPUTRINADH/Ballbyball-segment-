@@ -123,12 +123,13 @@ export function LiveScoring({ isCompactMode: propCompactMode, setIsCompactMode: 
   const [setsA, setSetsA] = useState(savedState?.setsA ?? 0);
   const [setsB, setSetsB] = useState(savedState?.setsB ?? 0);
   const [period, setPeriod] = useState(savedState?.period ?? 1);
-  const [striker, setStriker] = useState(savedState?.striker ?? (typeof window !== 'undefined' ? localStorage.getItem('match_striker') || 'R. Sharma' : 'R. Sharma'));
-  const [nonStriker, setNonStriker] = useState(savedState?.nonStriker ?? (typeof window !== 'undefined' ? localStorage.getItem('match_non_striker') || 'I. Kishan' : 'I. Kishan'));
-  const [bowler, setBowler] = useState(savedState?.bowler ?? (typeof window !== 'undefined' ? localStorage.getItem('match_bowler') || 'T. Boult' : 'T. Boult'));
-  const [nextBatsman, setNextBatsman] = useState(() => typeof window !== 'undefined' ? localStorage.getItem('match_next_batsman') || 'Player 3' : 'Player 3');
+  const [striker, setStriker] = useState(savedState?.striker ?? (typeof window !== 'undefined' ? localStorage.getItem('match_striker') || 'Batter 1' : 'Batter 1'));
+  const [nonStriker, setNonStriker] = useState(savedState?.nonStriker ?? (typeof window !== 'undefined' ? localStorage.getItem('match_non_striker') || 'Batter 2' : 'Batter 2'));
+  const [bowler, setBowler] = useState(savedState?.bowler ?? (typeof window !== 'undefined' ? localStorage.getItem('match_bowler') || 'Bowler 1' : 'Bowler 1'));
+  const [nextBatsman, setNextBatsman] = useState(() => typeof window !== 'undefined' ? localStorage.getItem('match_next_batsman') || 'Batter 3' : 'Batter 3');
   const [isDraggingOcr, setIsDraggingOcr] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
+  const [showEndMatchConfirm, setShowEndMatchConfirm] = useState(false);
 
   
 
@@ -777,12 +778,7 @@ const [shotData, setShotData] = useState<{run: number, angle: number, distance?:
   const [webrtcPeerId, setWebrtcPeerId] = useState<string | null>(null);
   const hlsRef = useRef<Hls | null>(null);
 
-  const cameraStreams: Record<string, { type: 'mp4' | 'hls', url: string }> = {
-    'Mobile 1': { type: 'hls', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    'Mobile 2': { type: 'mp4', url: 'http://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4' },
-    'Pro Camera 1 (4K)': { type: 'hls', url: 'https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8' },
-    'Pro Camera 2 (Broadcast)': { type: 'mp4', url: 'http://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4' }
-  };
+  const cameraStreams: Record<string, { type: 'mp4' | 'hls', url: string }> = {};
 
   useEffect(() => {
     if (isOwner) {
@@ -792,16 +788,11 @@ const [shotData, setShotData] = useState<{run: number, angle: number, distance?:
     }
   }, [runs, wickets, overs, balls, thisOver, target, striker, nonStriker, bowler, shotData, isOwner, history, scoreA, scoreB, setsA, setsB, period, sportType, matchFormat, deliveries, isExtraTime, followOn, isRainDelayed, preDelayTarget, dlsOversLost, matchMaxOvers, inningsScores, playerStats, recentEvents]);
 
-
-
   const handleScanOcr = () => {
     setIsScanning(true);
     setTimeout(() => {
       setIsScanning(false);
-      // Simulate reading score
-      setRuns(prev => prev + Math.floor(Math.random() * 4));
-      // Optionally show a toast if we had the context
-    }, 1500);
+    }, 600);
   };
   
   const handleOcrDragStart = (e: React.MouseEvent) => {
@@ -1850,6 +1841,18 @@ const [shotData, setShotData] = useState<{run: number, angle: number, distance?:
     if (!video) return;
 
     const stream = cameraStreams[activeCamera];
+    if (!stream?.url) {
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+      if (!isCameraActive && video.src) {
+        video.removeAttribute('src');
+        video.load();
+      }
+      return;
+    }
+
     if (stream.type === 'hls' && Hls.isSupported()) {
       if (hlsRef.current) {
         hlsRef.current.destroy();
@@ -1873,7 +1876,7 @@ const [shotData, setShotData] = useState<{run: number, angle: number, distance?:
         hlsRef.current = null;
       }
     };
-  }, [activeCamera]);
+  }, [activeCamera, isCameraActive]);
 
   return (
     <div className={isBroadcastMode ? "fixed inset-0 z-50 bg-[#00FF00] overflow-hidden flex flex-col" : "max-w-6xl mx-auto space-y-6 pb-20"}>
@@ -2253,11 +2256,7 @@ const [shotData, setShotData] = useState<{run: number, angle: number, distance?:
                         </button>
                       ) : (
                         <button 
-                          onClick={() => {
-                            if (window.confirm("Are you sure you want to end this match?")) {
-                              setShowAwardsModal(true);
-                            }
-                          }}
+                          onClick={() => setShowEndMatchConfirm(true)}
                           className="bg-green-600 hover:bg-green-700 text-white text-[10px] uppercase font-bold px-2 py-1 rounded transition-colors"
                         >
                           End Match
@@ -4599,6 +4598,36 @@ Viewers`}
             setShowPlayerSearchModal(false);
           }}
         />
+      )}
+
+      {showEndMatchConfirm && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[120] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-200 space-y-4">
+            <h4 className="text-base font-bold text-slate-900">End Match?</h4>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Proceed to match completion and finalize player awards?
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setShowEndMatchConfirm(false)}
+                className="flex-1 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowEndMatchConfirm(false);
+                  setShowAwardsModal(true);
+                }}
+                className="flex-1 py-2 rounded-lg bg-green-600 hover:bg-green-700 text-xs font-bold text-white"
+              >
+                End Match
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

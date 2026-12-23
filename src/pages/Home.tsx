@@ -35,7 +35,10 @@ const Home = ({ setFullScreenView, openProModal }: { setFullScreenView?: (v: str
   const [location, setLocation] = useState("Hyderabad");
   const [showLocationModal, setShowLocationModal] = useState(false);
 
-  const handleDeleteMatch = async (e: React.MouseEvent, matchOrId: any) => {
+  const [pendingDeleteMatch, setPendingDeleteMatch] = useState<any | null>(null);
+  const [deletingMatch, setDeletingMatch] = useState(false);
+
+  const handleDeleteMatch = (e: React.MouseEvent, matchOrId: any) => {
     e.stopPropagation();
     const matchId = typeof matchOrId === 'string' ? matchOrId : matchOrId?.id;
     const matchObj = typeof matchOrId === 'object' ? matchOrId : allMatches.find(m => m.id === matchId);
@@ -53,17 +56,25 @@ const Home = ({ setFullScreenView, openProModal }: { setFullScreenView?: (v: str
       }
     }
 
-    if (window.confirm("Are you sure you want to delete this match?")) {
-      try {
-        setAllMatches(prev => prev.filter(m => m.id !== matchId));
-        await dbService.remove('matches', matchId);
-        await dbService.remove('live_matches', matchId).catch(() => {});
-        await dbService.remove('ball_by_ball', matchId).catch(() => {});
-        showToast("Match deleted successfully!");
-      } catch (err) {
-        console.warn("Error deleting match", err);
-        showToast("Failed to delete match.", "error");
-      }
+    setPendingDeleteMatch(matchObj || { id: matchId });
+  };
+
+  const confirmDeleteMatch = async () => {
+    if (!pendingDeleteMatch?.id) return;
+    const matchId = pendingDeleteMatch.id;
+    try {
+      setDeletingMatch(true);
+      setAllMatches(prev => prev.filter(m => m.id !== matchId));
+      await dbService.remove('matches', matchId);
+      await dbService.remove('live_matches', matchId).catch(() => {});
+      await dbService.remove('ball_by_ball', matchId).catch(() => {});
+      showToast("Match deleted successfully!");
+      setPendingDeleteMatch(null);
+    } catch (err) {
+      console.warn("Error deleting match", err);
+      showToast("Failed to delete match.", "error");
+    } finally {
+      setDeletingMatch(false);
     }
   };
 
@@ -523,6 +534,35 @@ const Home = ({ setFullScreenView, openProModal }: { setFullScreenView?: (v: str
         onSelectLocation={(loc) => setLocation(loc)}
         title="Select Location (USA & Worldwide)"
       />
+
+      {pendingDeleteMatch && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[300] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+            <h3 className="text-base font-bold text-slate-900">Delete Match?</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              This will permanently remove {pendingDeleteMatch.teamA || pendingDeleteMatch.team_a || 'Team A'} vs {pendingDeleteMatch.teamB || pendingDeleteMatch.team_b || 'Team B'} and its scoring records.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteMatch(null)}
+                disabled={deletingMatch}
+                className="px-4 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteMatch}
+                disabled={deletingMatch}
+                className="px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-lg disabled:opacity-60"
+              >
+                {deletingMatch ? 'Deleting...' : 'Delete Match'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );

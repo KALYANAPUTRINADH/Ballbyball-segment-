@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { User, Plus, Search, Filter, Activity, TrendingUp, X, Loader2, Trash2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { dbService } from '../lib/database';
+import { useToast } from './ToastContext';
 
 interface Player {
   mobileNumber?: string | null;
@@ -60,19 +61,29 @@ export function Players({ activeSport }: { activeSport?: string }) {
     }
   };
 
-  const handleDelete = async (id: string) => {
+  const [pendingDeletePlayerId, setPendingDeletePlayerId] = useState<string | null>(null);
+  const { showToast } = useToast();
+
+  const handleDelete = (id: string) => {
     if (!user) return;
-    if (window.confirm("Are you sure you want to delete this player?")) {
-      try {
-        const success = await dbService.remove('players', id);
-        if (success) {
-          setPlayers((Array.isArray(players) ? players : []).filter(p => p.id !== id));
-        } else {
-          alert("Failed to delete. You may not have permission.");
-        }
-      } catch (e) {
-        console.warn(e);
+    setPendingDeletePlayerId(id);
+  };
+
+  const confirmDeletePlayer = async () => {
+    if (!pendingDeletePlayerId) return;
+    try {
+      const success = await dbService.remove('players', pendingDeletePlayerId);
+      if (success) {
+        setPlayers((Array.isArray(players) ? players : []).filter(p => p.id !== pendingDeletePlayerId));
+        showToast("Player removed.");
+      } else {
+        showToast("Failed to delete. You may not have permission.", "error");
       }
+    } catch (e) {
+      console.warn(e);
+      showToast("Failed to delete player.", "error");
+    } finally {
+      setPendingDeletePlayerId(null);
     }
   };
 
@@ -283,6 +294,18 @@ export function Players({ activeSport }: { activeSport?: string }) {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {pendingDeletePlayerId && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[300] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+            <h3 className="text-base font-bold text-slate-900">Delete Player?</h3>
+            <p className="text-xs text-slate-600">Are you sure you want to permanently remove this player?</p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setPendingDeletePlayerId(null)} className="px-4 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg">Cancel</button>
+              <button type="button" onClick={confirmDeletePlayer} className="px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-lg">Delete</button>
+            </div>
           </div>
         </div>
       )}

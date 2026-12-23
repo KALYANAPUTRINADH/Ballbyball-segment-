@@ -7,12 +7,25 @@
       "properties": {
         "uid": { "type": "string", "description": "Firebase Auth UID" },
         "name": { "type": "string", "description": "Display name" },
+        "full_name": { "type": "string", "description": "Full display name" },
+        "username": { "type": "string", "description": "Username" },
         "email": { "type": "string", "format": "email" },
         "photo_url": { "type": "string" },
         "is_pro": { "type": "boolean" },
+        "subscription_status": { "type": "string", "enum": ["active", "cancelled", "expired"] },
+        "plan_interval": { "type": "string", "enum": ["monthly", "yearly"] },
+        "pro_expiration_date": { "type": "string", "format": "date-time" },
+        "cancelled_at": { "type": "string", "format": "date-time" },
+        "payment_provider": { "type": "string" },
+        "last_payment_reference": { "type": "string" },
         "role": { "type": "string", "enum": ["user", "admin"] },
+        "cricket_role": { "type": "string" },
+        "date_of_birth": { "type": "string" },
+        "is_public": { "type": "boolean" },
         "phone": { "type": "string" },
-        "created_at": { "type": "string", "format": "date-time" }
+        "fcm_token": { "type": "string" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
       },
       "required": ["uid"]
     },
@@ -311,6 +324,42 @@
         "created_at": { "type": "string", "format": "date-time" }
       },
       "required": ["event_type", "session_id", "user_id", "created_at"]
+    },
+    "SupportTicket": {
+      "title": "Support Ticket",
+      "description": "User help center or contact inquiry persisted for tracking and admin resolution",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "ticket_number": { "type": "string", "maxLength": 40 },
+        "user_id": { "type": "string", "maxLength": 128 },
+        "user_name": { "type": "string", "maxLength": 120 },
+        "user_email": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "enum": ["scoring", "streaming", "store", "billing", "tournament", "account", "general"] },
+        "subject": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["open", "in_progress", "resolved"] },
+        "admin_reply": { "type": "string", "maxLength": 2000 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ticket_number", "user_id", "subject", "message", "status"]
+    },
+    "CoachPlan": {
+      "title": "Coach Strategy & Scouting Plan",
+      "description": "Persisted coach tactical plan or scouting note",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "owner_id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 140 },
+        "sport_type": { "type": "string", "maxLength": 60 },
+        "strategy_type": { "type": "string", "enum": ["strategy", "scouting"] },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["owner_id", "title", "strategy_type", "notes"]
     }
   },
   "firestore": {
@@ -409,6 +458,14 @@
     "/store_payout_accounts/{accountId}": {
       "schema": "StorePayoutAccount",
       "description": "Admin bank accounts, UPI VPAs, Razorpay and Stripe settlement accounts for buyer transfers"
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": "SupportTicket",
+      "description": "Help Center and Contact support tickets submitted by users"
+    },
+    "/coach_plans/{planId}": {
+      "schema": "CoachPlan",
+      "description": "Coach Portal strategies and scouting notes"
     }
   }
 }

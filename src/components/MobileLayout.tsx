@@ -1,13 +1,12 @@
 import { useToast } from './ToastContext';
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { ProBadge } from "./ProBadge";
 import { useAuth } from '../contexts/AuthContext';
-import { dbService } from '../lib/database';
 import { PlayerSearchModal } from './PlayerSearchModal';
-import PlayerProfile from '../pages/PlayerProfile';
-import { Menu, Search, MessageSquare, Home as HomeIcon, Search as LookingIcon, Activity, Users, ShoppingBag, X, Check, Shield } from 'lucide-react';
+import { ProUpgradeModal } from './ProUpgradeModal';
+import { Menu, Search, MessageSquare, Home as HomeIcon, Search as LookingIcon, Activity, Users, ShoppingBag, Check } from 'lucide-react';
 import { NotificationCenter } from './NotificationCenter';
-import { detectUserCurrency, formatCurrency } from '../utils/currency';
+import { detectUserCurrency } from '../utils/currency';
 
 interface MobileLayoutProps {
   children: React.ReactNode;
@@ -23,128 +22,10 @@ import { Logo } from './Logo';
 export const MobileLayout: React.FC<MobileLayoutProps> = ({ children, currentTab, setCurrentTab, setFullScreenView, isProOpen, setIsProOpen }) => {
   const { showToast } = useToast();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const { user, logOut, isPro, isAdmin } = useAuth();
+  const { user, isPro, isAdmin } = useAuth();
   const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [selectedPlayer, setSelectedPlayer] = useState<any>(null);
-  const [searchQuery, setSearchQuery] = useState('');
-
-  const [selectedPlan, setSelectedPlan] = useState<'monthly' | 'yearly'>('yearly');
-  const [loading, setLoading] = useState(false);
 
   const currencyInfo = React.useMemo(() => detectUserCurrency(), []);
-  const currentAmount = selectedPlan === 'monthly' ? currencyInfo.monthlyPrice : currencyInfo.yearlyPrice;
-  const currentFormatted = formatCurrency(currentAmount, currencyInfo.code);
-
-  const handleStripeCheckout = async () => {
-    try {
-      setLoading(true);
-      const description = `Streamlify Pro ${selectedPlan === 'monthly' ? 'Monthly' : 'Yearly'} (${currentFormatted})`;
-
-      const res = await fetch('/api/stripe/create-checkout-session', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${await user.getIdToken()}`
-        },
-        body: JSON.stringify({
-          amount: currentAmount,
-          currency: currencyInfo.code,
-          description
-        })
-      });
-      const data = await res.json();
-      if (data.url) {
-        window.location.href = data.url;
-      } else {
-        alert("Failed to initialize Stripe checkout");
-      }
-    } catch (e) {
-      console.error(e);
-      alert("Error initiating payment");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleRazorpayCheckout = async () => {
-    try {
-      setLoading(true);
-      const amount = selectedPlan === 'monthly' ? 249 : 2499;
-      const description = selectedPlan === 'monthly' ? 'Streamlify Pro Monthly' : 'Streamlify Pro Yearly';
-      
-      const configRes = await fetch('/api/config');
-      if (!configRes.ok) throw new Error('Failed to fetch config');
-      const configData = await configRes.json();
-      const rzpKeyId = configData.razorpayKeyId || 'rzp_test_dummy';
-
-      const res = await fetch('/api/payments/razorpay/create-order', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${await user.getIdToken()}`
-        },
-        body: JSON.stringify({
-          amount,
-          description
-        })
-      });
-      if (!res.ok) throw new Error('Failed to create order');
-      const data = await res.json();
-      
-      if (data.orderId) {
-        const options = {
-          key: rzpKeyId,
-          amount: data.amount,
-          currency: 'INR',
-          name: 'Streamlify',
-          description: description,
-          order_id: data.orderId,
-          handler: async function (response: any) {
-            try {
-              
-              const expiryDate = new Date();
-              if (selectedPlan === 'yearly') {
-                expiryDate.setFullYear(expiryDate.getFullYear() + 1);
-              } else {
-                expiryDate.setMonth(expiryDate.getMonth() + 1);
-              }
-              await dbService.update('profiles', user.uid, { is_pro: true, subscription_status: 'active', pro_expiration_date: expiryDate.toISOString() });
-    await dbService.create('transactions', {
-      user_id: user.uid,
-      amount: amount,
-      currency: 'INR',
-      status: 'completed',
-      description: description,
-      created_at: new Date().toISOString()
-    });
-  
-              alert('Payment successful! You are now a PRO member.');
-              window.location.reload();
-            } catch(e) {
-              alert('Verification failed');
-            }
-          },
-          prefill: {
-            name: user?.displayName || '',
-            email: user?.email || '',
-            contact: user?.phoneNumber || ''
-          },
-          theme: {
-            color: '#10b981'
-          }
-        };
-        const rzp = new (window as any).Razorpay(options);
-        rzp.open();
-      } else {
-        alert("Failed to initialize Razorpay checkout");
-      }
-    } catch (e) {
-      console.error(e);
-      alert("Error initiating payment");
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const tabs = [
     { id: 'home', label: 'Home', icon: HomeIcon },
@@ -198,7 +79,7 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({ children, currentTab
       setIsSidebarOpen(false);
       return;
     }
-    if (['Go Live', 'Pro Dashboard', 'My Performance', 'Leaderboards', 'Streamlify Awards', 'Video Segmentation', 'Profile', 'Team Chat', 'Coach Portal', 'Calendar & Schedule', 'App code', 'Clubs', 'Associations', 'Contact', 'More', 'Admin Panel', 'Store Admin'].includes(action)) {
+    if (['Go Live', 'Pro Dashboard', 'My Performance', 'Leaderboards', 'Streamlify Awards', 'Video Segmentation', 'Profile', 'Team Chat', 'Coach Portal', 'Calendar & Schedule', 'App code', 'Clubs', 'Associations', 'Contact', 'More', 'Admin Panel', 'Store Admin', 'Help Center & FAQ', 'Help Center', 'About Us', 'Rules Handbook'].includes(action)) {
       if (['My Performance'].includes(action) && !isPro && !isAdmin) {
         setIsProOpen(true);
         setIsSidebarOpen(false);
@@ -255,7 +136,7 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({ children, currentTab
           {/* Mobile Header (Top) */}
           <header className="md:hidden bg-[#d11a2a] h-16 shrink-0 flex items-center justify-between px-4 text-white z-20 shadow-md">
             <div className="flex items-center space-x-3">
-              <Menu className="cursor-pointer" size={24} onClick={() => setIsSidebarOpen(false)} />
+              <Menu className="cursor-pointer" size={24} onClick={() => setIsSidebarOpen(true)} />
               <Logo size={28} className="text-white" />
             </div>
             <div className="flex items-center space-x-4">
@@ -314,60 +195,11 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({ children, currentTab
 
 
   
-      {isProOpen && (
-        <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-sm flex items-center justify-center z-[100] p-4">
-          <div className="bg-gradient-to-br from-slate-900 to-slate-800 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in duration-200 text-white relative">
-            <button onClick={() => setIsProOpen(false)} className="absolute top-4 right-4 text-white/50 hover:text-white transition-colors">
-              <X className="w-6 h-6" />
-            </button>
-            <div className="p-8 pb-6 text-center">
-              <span className="bg-gradient-to-r from-amber-200 to-yellow-400 text-yellow-900 text-xs font-black px-3 py-1 rounded-full shadow-lg uppercase tracking-wider mb-4 inline-block">Pro Features</span>
-              <h2 className="text-3xl font-black mb-2">Upgrade to Premium</h2>
-              <p className="text-slate-300">Unlock advanced stats, ad-free experience, and exclusive community features.</p>
-            </div>
-            
-            <div className="p-6 pt-0 space-y-4">
-              <div onClick={() => setSelectedPlan('monthly')} className={`rounded-xl p-4 border flex items-center justify-between cursor-pointer transition-colors group ${selectedPlan === 'monthly' ? 'bg-gradient-to-r from-amber-500/20 to-yellow-500/20 border-amber-400/50' : 'bg-white/10 border-white/20 hover:bg-white/20'}`}>
-                <div>
-                  <h3 className={`font-bold text-lg ${selectedPlan === 'monthly' ? 'text-amber-300' : 'text-white'}`}>Monthly Plan</h3>
-                  <p className="text-sm text-slate-300">{currencyInfo.formattedMonthly} / month {currencyInfo.code !== 'usd' && <span className="text-xs text-slate-400 ml-1">($2.99 USD)</span>}</p>
-                </div>
-                <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center ${selectedPlan === 'monthly' ? 'border-amber-400 bg-amber-400' : 'border-slate-400 group-hover:border-amber-400'}`}>
-                  {selectedPlan === 'monthly' && <Check className="w-4 h-4 text-yellow-900" />}
-                </div>
-              </div>
-              
-              <div onClick={() => setSelectedPlan('yearly')} className={`rounded-xl p-4 border flex items-center justify-between cursor-pointer relative overflow-hidden group ${selectedPlan === 'yearly' ? 'bg-gradient-to-r from-amber-500/20 to-yellow-500/20 border-amber-400/50' : 'bg-white/10 border-white/20 hover:bg-white/20'}`}>
-                <div className="absolute top-0 right-0 bg-amber-400 text-yellow-900 text-[10px] font-bold px-2 py-0.5 rounded-bl-lg">BEST VALUE</div>
-                <div>
-                  <h3 className={`font-bold text-lg ${selectedPlan === 'yearly' ? 'text-amber-300' : 'text-white'}`}>Yearly Plan</h3>
-                  <p className="text-sm text-amber-100/70">{currencyInfo.formattedYearly} / year <span className="text-xs text-emerald-400 ml-2">({currencyInfo.formattedYearlyMonthlyEquivalent})</span></p>
-                </div>
-                <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center ${selectedPlan === 'yearly' ? 'border-amber-400 bg-amber-400' : 'border-slate-400 group-hover:border-amber-400'}`}>
-                  {selectedPlan === 'yearly' && <Check className="w-4 h-4 text-yellow-900" />}
-                </div>
-              </div>
-            </div>
-            
-            <div className="p-6 pt-2 space-y-3">
-              <button 
-                onClick={handleStripeCheckout}
-                disabled={loading}
-                className="w-full bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-500 hover:to-yellow-600 text-yellow-900 font-bold py-3.5 rounded-xl shadow-lg shadow-amber-500/20 transition-all active:scale-95 text-base"
-              >
-                {loading ? 'Processing...' : `Pay ${currentFormatted} with Stripe (${currencyInfo.code.toUpperCase()})`}
-              </button>
-              <button 
-                onClick={handleRazorpayCheckout}
-                disabled={loading}
-                className="w-full bg-white/10 hover:bg-white/20 text-white font-semibold py-2 rounded-xl border border-white/20 transition-all active:scale-95 text-xs"
-              >
-                {loading ? 'Processing...' : `Pay ${selectedPlan === 'monthly' ? '₹249' : '₹2,490'} with Razorpay`}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ProUpgradeModal
+        isOpen={isProOpen}
+        onClose={() => setIsProOpen(false)}
+        featureName="Streamlify Pro"
+      />
 
             </div>
           </main>
@@ -433,11 +265,17 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({ children, currentTab
               {/* Sidebar Menu Items */}
               <div className="flex-1 py-4 bg-gray-50">
                 <div 
-                  className="px-6 py-4 bg-white border-b border-gray-100 flex items-center justify-between hover:bg-gray-50 cursor-pointer transition-colors mb-2 shadow-sm"
-                  onClick={() => handleMenuAction('PRO Features')}
+                  className="px-6 py-4 bg-white border-b border-gray-100 flex items-center justify-between hover:bg-gray-50 transition-colors mb-2 shadow-sm"
                 >
                   <div className="flex flex-col w-full">
-                    <div className="flex items-center justify-between cursor-pointer group" onClick={() => { setFullScreenView('Profile'); setIsSidebarOpen(false); }}>
+                    <div
+                      className="flex items-center justify-between cursor-pointer group"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setFullScreenView('Profile');
+                        setIsSidebarOpen(false);
+                      }}
+                    >
                       <div className="flex items-center space-x-4">
                         {user ? (
                           <div className="flex items-center space-x-4">
@@ -467,13 +305,24 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({ children, currentTab
                         <span className="text-xl">&gt;</span>
                       </div>
                     </div>
-                    <div className="mt-4 pt-4 border-t border-gray-100 cursor-pointer hover:bg-gray-50 rounded transition-colors -mx-6 px-6 pb-2" onClick={() => setIsProOpen(true)}>
+                    <div
+                      className="mt-4 pt-4 border-t border-gray-100 cursor-pointer hover:bg-gray-50 rounded transition-colors -mx-6 px-6 pb-2"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsSidebarOpen(false);
+                        setIsProOpen(true);
+                      }}
+                    >
                       <div className="flex items-center justify-between w-full">
                         <div className="flex items-center space-x-3 text-gray-800">
                           <span className="bg-gradient-to-r from-amber-200 to-yellow-400 text-yellow-900 text-[10px] font-bold px-2 py-1 rounded shadow-sm">PRO</span>
-                          <span className="font-bold text-sm">PRO at $2.99/mo, $29.90/yr</span>
+                          <span className="font-bold text-sm">
+                            {isPro
+                              ? 'Pro Member · Modify Plan'
+                              : `PRO at ${currencyInfo.formattedMonthly}/mo, ${currencyInfo.formattedYearly}/yr`}
+                          </span>
                         </div>
-                        <span className="text-xs text-gray-500">No autopay</span>
+                        <span className="text-xs text-gray-500">{isPro ? 'Manage' : 'No autopay'}</span>
                       </div>
                     </div>
                   </div>

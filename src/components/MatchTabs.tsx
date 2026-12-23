@@ -39,8 +39,8 @@ export function MatchTabs(props: MatchTabsProps) {
     ? ['Scorecard', 'Squads', 'Analytics', 'Info'] 
     : allTabs;
   
-  const teamA = props.teamA || (typeof window !== 'undefined' ? localStorage.getItem('match_team_a') || 'Mumbai Indians' : 'Mumbai Indians');
-  const teamB = props.teamB || (typeof window !== 'undefined' ? localStorage.getItem('match_team_b') || 'Chennai Super Kings' : 'Chennai Super Kings');
+  const teamA = props.teamA || (typeof window !== 'undefined' ? localStorage.getItem('match_team_a') || 'Team A' : 'Team A');
+  const teamB = props.teamB || (typeof window !== 'undefined' ? localStorage.getItem('match_team_b') || 'Team B' : 'Team B');
 
   return (
     <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden mt-6">
@@ -86,7 +86,7 @@ export function MatchTabs(props: MatchTabsProps) {
         {activeTab === 'Commentary' && <CommentaryTab runs={props.runs} wickets={props.wickets} overs={props.overs} balls={props.balls} thisOver={props.thisOver} teamA={teamA} bowler={props.bowler} striker={props.striker} />}
         {activeTab === 'Squads' && <SquadsTab teamA={teamA} teamB={teamB} sportType={props.sportType} />}
         {activeTab === 'Overs' && <OversTab thisOver={props.thisOver} overs={props.overs} balls={props.balls} bowler={props.bowler} />}
-        {activeTab === 'Stats' && <StatsTab runs={props.runs} teamA={teamA} teamB={teamB} />}
+        {activeTab === 'Stats' && <StatsTab runs={props.runs} wickets={props.wickets} overs={props.overs} balls={props.balls} deliveries={props.deliveries || []} teamA={teamA} teamB={teamB} />}
         {activeTab === 'Info' && <InfoTab teamA={teamA} teamB={teamB} sportType={props.sportType} />}
               {activeTab === 'Analytics' && (
         <MatchAnalytics deliveries={props.deliveries} inningsScores={props.inningsScores} teamA={teamA} teamB={teamB} />
@@ -440,11 +440,9 @@ function ScorecardTab({ sportType, matchFormat, scoreA, scoreB, runs, wickets, o
 import { dbService } from '../lib/database';
 
 
-function SquadsTab({ teamA, teamB, sportType }: any) {
-  const defaultA = (!sportType || sportType === 'Cricket') ? ["Player 1 (c)", "Player 2 (wk)", "Player 3", "Player 4", "Player 5"] : ["Player 1", "Player 2", "Player 3", "Player 4", "Player 5"];
-  const defaultB = (!sportType || sportType === 'Cricket') ? ["Player 1 (c)", "Player 2 (wk)", "Player 3", "Player 4", "Player 5"] : ["Player 1", "Player 2", "Player 3", "Player 4", "Player 5"];
-  const [squadA, setSquadA] = useState<string[]>(defaultA);
-  const [squadB, setSquadB] = useState<string[]>(defaultB);
+function SquadsTab({ teamA, teamB }: any) {
+  const [squadA, setSquadA] = useState<string[]>([]);
+  const [squadB, setSquadB] = useState<string[]>([]);
   
   useEffect(() => {
     let activeMatchId = null;
@@ -460,7 +458,6 @@ function SquadsTab({ teamA, teamB, sportType }: any) {
       }
     }
     
-    // Fetch from backend if available
     if (activeMatchId) {
       dbService.get('matches', activeMatchId).then((match: any) => {
         if (match) {
@@ -479,19 +476,27 @@ function SquadsTab({ teamA, teamB, sportType }: any) {
     <div className="flex divide-x divide-slate-200 text-sm">
       <div className="w-1/2 p-0">
         <div className="bg-slate-100 p-3 font-bold text-center border-b border-slate-200 text-slate-800">{teamA}</div>
-        <ul className="divide-y divide-slate-100">
-          {squadA.map((p, i) => (
-            <li key={i} className="p-3 hover:bg-slate-50">{p}</li>
-          ))}
-        </ul>
+        {squadA.length > 0 ? (
+          <ul className="divide-y divide-slate-100">
+            {squadA.map((p, i) => (
+              <li key={i} className="p-3 hover:bg-slate-50">{p}</li>
+            ))}
+          </ul>
+        ) : (
+          <div className="p-6 text-center text-xs text-slate-400">No squad roster listed yet.</div>
+        )}
       </div>
       <div className="w-1/2 p-0">
         <div className="bg-slate-100 p-3 font-bold text-center border-b border-slate-200 text-slate-800">{teamB}</div>
-        <ul className="divide-y divide-slate-100">
-          {squadB.map((p, i) => (
-            <li key={i} className="p-3 hover:bg-slate-50">{p}</li>
-          ))}
-        </ul>
+        {squadB.length > 0 ? (
+          <ul className="divide-y divide-slate-100">
+            {squadB.map((p, i) => (
+              <li key={i} className="p-3 hover:bg-slate-50">{p}</li>
+            ))}
+          </ul>
+        ) : (
+          <div className="p-6 text-center text-xs text-slate-400">No squad roster listed yet.</div>
+        )}
       </div>
     </div>
   );
@@ -521,19 +526,41 @@ function OversTab({ thisOver, overs, balls, bowler }: any) {
   );
 }
 
-function StatsTab({ runs, teamA, teamB }: any) {
+function StatsTab({ runs, wickets, overs, balls, deliveries }: any) {
+  const totalLegalBalls = (overs || 0) * 6 + (balls || 0);
+  const crr = totalLegalBalls > 0 ? ((runs / totalLegalBalls) * 6).toFixed(2) : '0.00';
+  const fours = (deliveries || []).filter((d: any) => d.runs === 4 && !['WD', 'NB', 'B', 'LB'].includes(d.type)).length;
+  const sixes = (deliveries || []).filter((d: any) => d.runs === 6 && !['WD', 'NB', 'B', 'LB'].includes(d.type)).length;
+  const extras = (deliveries || []).filter((d: any) => ['WD', 'NB', 'B', 'LB'].includes(d.type)).reduce((s: number, d: any) => s + (d.runs || 0), 0);
+  const dotBalls = (deliveries || []).filter((d: any) => d.isLegal && d.runs === 0 && !d.isWicket).length;
+
   return (
     <div className="p-4">
       <h3 className="font-bold text-slate-800 mb-4">Match Statistics</h3>
-      <div className="space-y-4">
-        <div>
-          <div className="flex justify-between text-sm mb-1">
-            <span className="font-semibold text-slate-700">Win Probability</span>
-            <span className="text-slate-500">{teamA}: {Math.min(99, 50 + runs/5)}% | {teamB}: {Math.max(1, 50 - runs/5)}%</span>
-          </div>
-          <div className="w-full bg-slate-200 rounded-full h-2">
-            <div className="bg-blue-600 h-2 rounded-full" style={{ width: `${Math.min(99, 50 + runs/5)}%` }}></div>
-          </div>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+        <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+          <div className="text-xs text-slate-500 font-semibold">Current Run Rate</div>
+          <div className="text-lg font-bold text-slate-900 font-mono">{crr}</div>
+        </div>
+        <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+          <div className="text-xs text-slate-500 font-semibold">Total Score</div>
+          <div className="text-lg font-bold text-slate-900 font-mono">{runs}/{wickets}</div>
+        </div>
+        <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+          <div className="text-xs text-slate-500 font-semibold">Boundaries (4s / 6s)</div>
+          <div className="text-lg font-bold text-slate-900 font-mono">{fours} / {sixes}</div>
+        </div>
+        <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+          <div className="text-xs text-slate-500 font-semibold">Extras Conceded</div>
+          <div className="text-lg font-bold text-slate-900 font-mono">{extras}</div>
+        </div>
+        <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+          <div className="text-xs text-slate-500 font-semibold">Dot Balls</div>
+          <div className="text-lg font-bold text-slate-900 font-mono">{dotBalls}</div>
+        </div>
+        <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+          <div className="text-xs text-slate-500 font-semibold">Logged Deliveries</div>
+          <div className="text-lg font-bold text-slate-900 font-mono">{(deliveries || []).length}</div>
         </div>
       </div>
     </div>

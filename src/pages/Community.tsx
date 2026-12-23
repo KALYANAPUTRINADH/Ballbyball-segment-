@@ -56,6 +56,7 @@ const Community = () => {
   const [isViewAllModalOpen, setIsViewAllModalOpen] = useState(false);
   const [communityProfiles, setCommunityProfiles] = useState<any[]>([]);
   const [newName, setNewName] = useState("");
+  const [newLocation, setNewLocation] = useState("Hyderabad");
   const [newDetails, setNewDetails] = useState("");
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState("Directory");
@@ -94,21 +95,27 @@ const Community = () => {
   }, [selectedCategory]);
 
   const handleAddProfile = async () => {
-    if (!newName.trim() || !newDetails.trim()) return;
+    if (!newName.trim() || !newDetails.trim()) {
+      showToast("Please enter both name and experience details.");
+      return;
+    }
     setLoading(true);
     try {
       await dbService.create('community_profiles', {
         category: selectedCategory,
-        name: newName,
-        details: newDetails,
-        location: location,
+        name: newName.trim(),
+        details: newDetails.trim(),
+        location: newLocation.trim() || location,
         sport: sport,
         createdAt: new Date().toISOString()
       });
       setIsAddModalOpen(false);
       setNewName("");
+      setNewLocation(location);
       setNewDetails("");
       showToast("Profile added successfully!");
+      const data = await dbService.getAll('community_profiles');
+      setCommunityProfiles((Array.isArray(data) ? data : []).filter((d: any) => d.category === selectedCategory && (!d.sport || d.sport === sport)));
     } catch (e) {
       console.warn(e);
       showToast("Error adding profile");
@@ -229,7 +236,7 @@ const Community = () => {
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-8 text-center text-slate-500">
               <Users className="w-12 h-12 mx-auto text-slate-300 mb-3" />
               <p>
-                Connecting to local {selectedCategory.toLowerCase()} database...
+                Directory synced for {selectedCategory.toLowerCase()} in {location}.
               </p>
               <p className="text-sm mt-1">
                 Found {communityProfiles.length} active profiles in your area.
@@ -242,7 +249,10 @@ const Community = () => {
                   View All {selectedCategory}
                 </button>
                 <button
-                  onClick={() => setIsAddModalOpen(true)}
+                  onClick={() => {
+                    setNewLocation(location);
+                    setIsAddModalOpen(true);
+                  }}
                   className="bg-[#d11a2a] text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-red-700 shadow-sm transition-colors flex items-center justify-center"
                 >
                   <Plus className="w-4 h-4 mr-1" /> Add New{" "}
@@ -354,6 +364,8 @@ const Community = () => {
                   </label>
                   <input
                     type="text"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
                     placeholder="Enter name"
                     className="w-full bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-[#d11a2a] focus:ring-1 focus:ring-[#d11a2a]"
                   />
@@ -366,6 +378,8 @@ const Community = () => {
                     <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
                     <input
                       type="text"
+                      value={newLocation}
+                      onChange={(e) => setNewLocation(e.target.value)}
                       placeholder="City or Area"
                       className="w-full bg-slate-50 border border-slate-200 rounded-lg pl-9 pr-4 py-2.5 text-sm focus:outline-none focus:border-[#d11a2a] focus:ring-1 focus:ring-[#d11a2a]"
                     />
@@ -376,6 +390,8 @@ const Community = () => {
                     Experience / Details
                   </label>
                   <textarea
+                    value={newDetails}
+                    onChange={(e) => setNewDetails(e.target.value)}
                     placeholder="Tell us more..."
                     rows={3}
                     className="w-full bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-[#d11a2a] focus:ring-1 focus:ring-[#d11a2a] resize-none"
@@ -392,13 +408,11 @@ const Community = () => {
                 Cancel
               </button>
               <button
-                onClick={() => {
-                  showToast("Added successfully!");
-                  setIsAddModalOpen(false);
-                }}
-                className="bg-[#d11a2a] text-white px-6 py-2 rounded-lg text-sm font-bold hover:bg-red-700 shadow-md transition-all active:scale-95 flex items-center"
+                onClick={handleAddProfile}
+                disabled={loading || !newName.trim() || !newDetails.trim()}
+                className={`px-6 py-2 rounded-lg text-sm font-bold shadow-md transition-all flex items-center ${loading || !newName.trim() || !newDetails.trim() ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-[#d11a2a] text-white hover:bg-red-700 active:scale-95'}`}
               >
-                <Check className="w-4 h-4 mr-1.5" /> Save
+                <Check className="w-4 h-4 mr-1.5" /> {loading ? 'Saving...' : 'Save'}
               </button>
             </div>
           </div>

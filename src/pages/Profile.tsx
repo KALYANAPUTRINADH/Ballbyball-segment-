@@ -40,23 +40,79 @@ const StatBadges = ({ stats, sport }: { stats: any, sport: string }) => {
 };
 
 import React, { useState, useEffect } from 'react';
-import { MapPin, Calendar, LogOut, Phone, ShieldCheck, Loader2, User as UserIcon, FileText, ChevronRight, Bell } from 'lucide-react';
+import { MapPin, Calendar, LogOut, Phone, ShieldCheck, Loader2, User as UserIcon, FileText, ChevronRight, Bell, HelpCircle, Download, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { ProBadge } from '../components/ProBadge';
 import { CountryCodeSelect } from '../components/CountryCodeSelect';
 import { TermsConsentModal } from '../components/TermsConsentModal';
 import { SubscriptionManagement } from '../components/SubscriptionManagement';
-import { requestNotificationPermission } from '../lib/firebase';
-// Removed supabase import
+import { auth, requestNotificationPermission } from '../lib/firebase';
+import { deleteUser } from 'firebase/auth';
+import { useToast } from '../components/ToastContext';
 import { dbService } from '../lib/database';
-import { X, CreditCard, Receipt, Fingerprint } from 'lucide-react';
-import { startRegistration, startAuthentication } from '@simplewebauthn/browser';
+import { ExportService } from '../services/ExportService';
+import { X, CreditCard, Receipt } from 'lucide-react';
 
 
 import { Logo } from '../components/Logo';
 
+interface InvoiceViewData {
+  invoiceNumber: string;
+  dateLabel: string;
+  status: string;
+  currency: string;
+  paymentMethod: string;
+  orderId?: string;
+  customerName: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  lineItems: Array<{ description: string; qty: number; unitPrice: number; total: number }>;
+  subtotal: number;
+  discount: number;
+  shipping: number;
+  total: number;
+  shippingAddress?: string;
+  loadingDetails?: boolean;
+}
+
+const toValidDate = (raw: any): Date | null => {
+  if (!raw) return null;
+  if (typeof raw?.toDate === 'function') {
+    const d = raw.toDate();
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof raw?.seconds === 'number') {
+    const d = new Date(raw.seconds * 1000);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+const formatTxCurrency = (amount: any, currency?: string): string => {
+  const num = Number(amount || 0);
+  const safeNum = Number.isFinite(num) ? num : 0;
+  const code = String(currency || 'USD').toUpperCase();
+  const symbol = code === 'INR' ? '₹' : code === 'EUR' ? '€' : code === 'GBP' ? '£' : '$';
+  return `${symbol}${safeNum.toFixed(2)}`;
+};
+
+const inferPaymentMethod = (tx: any): string => {
+  if (tx.payment_method) return String(tx.payment_method).toUpperCase();
+  const desc = String(tx.description || '').toLowerCase();
+  if (desc.includes('razorpay')) return 'Razorpay (UPI / Card)';
+  if (desc.includes('stripe')) return 'Stripe Card';
+  if (desc.includes('upi')) return 'UPI Transfer';
+  if (desc.includes('paypal')) return 'PayPal';
+  if (desc.includes('bank')) return 'Bank Transfer';
+  if (desc.includes('admin')) return 'Admin Grant / Offline';
+  return 'Online Payment';
+};
+
 const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | null) => void }) => {
   const { user, logOut, signInWithPhone, verifyOtp, isPro, mockPhoneLogin } = useAuth();
+  const { showToast } = useToast();
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   
   const [countryCode, setCountryCode] = useState('+91');
   const [phone, setPhone] = useState('');
@@ -83,24 +139,49 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
 
   const [transactions, setTransactions] = useState<any[]>([]);
   const [loadingTransactions, setLoadingTransactions] = useState(true);
-
-  // Removed passkey methods
+  const [selectedInvoice, setSelectedInvoice] = useState<InvoiceViewData | null>(null);
 
   useEffect(() => {
-    const fetchTransactions = async () => {
-      if (!user) return;
-      try {
-        // Fallback to client-side fetch if backend fails
-        const data = await dbService.getAll('transactions', { user_id: user.uid });
-        setTransactions(data);
-      } catch (e) {
+    if (!user?.uid) {
+      setTransactions([]);
+      setLoadingTransactions(false);
+      return;
+    }
+
+    setLoadingTransactions(true);
+    let isMounted = true;
+
+    const sortTransactions = (list: any[]) =>
+      [...list].sort((a, b) => {
+        const aTime = toValidDate(a.created_at)?.getTime() || 0;
+        const bTime = toValidDate(b.created_at)?.getTime() || 0;
+        return bTime - aTime;
+      });
+
+    dbService.getAll('transactions', { user_id: user.uid })
+      .then((data) => {
+        if (isMounted) {
+          setTransactions(sortTransactions(Array.isArray(data) ? data : []));
+          setLoadingTransactions(false);
+        }
+      })
+      .catch((e) => {
         console.warn('Error fetching transactions', e);
-      } finally {
+        if (isMounted) setLoadingTransactions(false);
+      });
+
+    const unsubscribe = dbService.subscribe('transactions', { user_id: user.uid }, (data) => {
+      if (isMounted) {
+        setTransactions(sortTransactions(Array.isArray(data) ? data : []));
         setLoadingTransactions(false);
       }
+    });
+
+    return () => {
+      isMounted = false;
+      unsubscribe();
     };
-    fetchTransactions();
-  }, [user]);
+  }, [user?.uid]);
 
   useEffect(() => {
     const fetchDbUser = async () => {
@@ -182,26 +263,167 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
     }
   };
 
-  const handleDeleteProfile = async () => {
-    if (!user) return;
-    if (window.confirm('Are you sure you want to delete your profile? This action cannot be undone.')) {
-      setSavingEdit(true);
+  const handleOpenInvoice = async (tx: any) => {
+    const parsedDate = toValidDate(tx.created_at);
+    const dateLabel = parsedDate ? parsedDate.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : 'Recent';
+    const rawRef = String(tx.order_id || tx.id || `TX-${Date.now()}`);
+    const invoiceNumber = rawRef.startsWith('INV-') ? rawRef : `INV-${rawRef.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 14).toUpperCase()}`;
+    const totalNum = Number(tx.amount || 0);
+    const safeTotal = Number.isFinite(totalNum) ? totalNum : 0;
+    const currency = String(tx.currency || 'USD').toUpperCase();
+
+    const baseInvoice: InvoiceViewData = {
+      invoiceNumber,
+      dateLabel,
+      status: String(tx.status || 'completed').toUpperCase(),
+      currency,
+      paymentMethod: inferPaymentMethod(tx),
+      orderId: tx.order_id || tx.id,
+      customerName: dbUser?.full_name || dbUser?.username || user?.displayName || 'Streamlify Member',
+      customerEmail: user?.email || dbUser?.email || '',
+      customerPhone: user?.phoneNumber || dbUser?.phone || '',
+      lineItems: [
+        {
+          description: tx.description || 'Streamlify Pro Subscription',
+          qty: 1,
+          unitPrice: safeTotal,
+          total: safeTotal,
+        },
+      ],
+      subtotal: safeTotal,
+      discount: 0,
+      shipping: 0,
+      total: safeTotal,
+      loadingDetails: Boolean(tx.order_id && user?.uid),
+    };
+
+    setSelectedInvoice(baseInvoice);
+
+    if (tx.order_id && user?.uid) {
       try {
-        const token = await user.getIdToken();
-        
-        try { await dbService.remove('profiles', user.uid); } catch(e) { console.warn('Direct profile removal failed:', e); }
-        try { await dbService.remove('performance_stats', user.uid); } catch(e) { console.warn('Direct stats removal failed:', e); }
-        try { await dbService.remove('player_stats', user.uid); } catch(e) { console.warn('Direct player stats removal failed:', e); }
-        try { await dbService.remove('community_profiles', user.uid); } catch(e) { console.warn('Direct community profile removal failed:', e); }
-        
-        alert('Profile deleted successfully.');
-        logOut();
-      } catch (err: any) {
-        console.error('Error deleting profile:', err);
-        alert(`Failed to delete profile: ${err.message}`);
-      } finally {
-        setSavingEdit(false);
+        const orders = await dbService.getAll('store_orders', { user_id: user.uid, order_number: tx.order_id });
+        const matched = Array.isArray(orders) && orders.length > 0 ? orders[0] : null;
+        if (matched && Array.isArray(matched.items) && matched.items.length > 0) {
+          setSelectedInvoice((prev) => {
+            if (!prev || prev.invoiceNumber !== invoiceNumber) return prev;
+            return {
+              ...prev,
+              customerName: matched.customer_name || prev.customerName,
+              customerEmail: matched.customer_email || prev.customerEmail,
+              customerPhone: matched.customer_phone || prev.customerPhone,
+              paymentMethod: inferPaymentMethod({ ...tx, payment_method: matched.payment_method }),
+              lineItems: matched.items.map((item: any) => ({
+                description: `${item.name || item.product_name || 'Store Gear'}${item.brand ? ` (${item.brand})` : ''}`,
+                qty: Number(item.qty || 1),
+                unitPrice: Number(item.unit_price || item.price || 0),
+                total: Number(item.line_total || (Number(item.qty || 1) * Number(item.unit_price || item.price || 0))),
+              })),
+              subtotal: Number(matched.subtotal ?? safeTotal),
+              discount: Number(matched.discount ?? 0),
+              shipping: Number(matched.shipping_fee ?? 0),
+              total: Number(matched.total ?? safeTotal),
+              shippingAddress: matched.shipping_address || undefined,
+              loadingDetails: false,
+            };
+          });
+          return;
+        }
+      } catch (e) {
+        console.warn('Could not load store order breakdown for invoice:', e);
       }
+      setSelectedInvoice((prev) => (prev && prev.invoiceNumber === invoiceNumber ? { ...prev, loadingDetails: false } : prev));
+    }
+  };
+
+  const handleDeleteProfile = async () => {
+    if (!user?.uid) return;
+    setSavingEdit(true);
+    let authCredentialNeedsReauth = false;
+
+    try {
+      const uid = user.uid;
+
+      // 1. Delete primary profile document first while session/auth is active
+      const profileRemoved = await dbService.remove('profiles', uid);
+      if (!profileRemoved) {
+        throw new Error('Unable to remove your profile document. Please ensure you are signed in and try again.');
+      }
+
+      // 2. Remove related user-owned records across collections (non-blocking per secondary collection)
+      const deleteOwnedCollection = async (collectionName: string, filterKey: string) => {
+        const docs = await dbService.getAll(collectionName, { [filterKey]: uid });
+        if (Array.isArray(docs) && docs.length > 0) {
+          await Promise.allSettled(
+            docs.filter((d: any) => d?.id).map((d: any) => dbService.remove(collectionName, d.id))
+          );
+        }
+      };
+
+      await Promise.allSettled([
+        dbService.remove('performance_stats', uid),
+        dbService.remove('player_stats', uid),
+        dbService.remove('community_profiles', uid),
+        deleteOwnedCollection('store_wishlist', 'user_id'),
+        deleteOwnedCollection('store_payment_methods', 'user_id'),
+        deleteOwnedCollection('store_restock_requests', 'user_id'),
+        deleteOwnedCollection('support_tickets', 'user_id'),
+        deleteOwnedCollection('coach_plans', 'owner_id'),
+        deleteOwnedCollection('looking_posts', 'author_id'),
+        deleteOwnedCollection('notifications', 'user_id'),
+      ]);
+
+      // 3. Clean user-scoped browser storage entries
+      try {
+        localStorage.removeItem('mock_user');
+        localStorage.removeItem(`youtube_stream_key_${uid}`);
+        const removeMatchingLocalList = (key: string) => {
+          const raw = localStorage.getItem(key);
+          if (!raw) return;
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            localStorage.setItem(key, JSON.stringify(parsed.filter((item: any) => item?.user_id !== uid)));
+          }
+        };
+        removeMatchingLocalList('streamlify_store_orders');
+        removeMatchingLocalList('streamlify_store_saved_payments');
+        removeMatchingLocalList('streamlify_store_wishlist');
+      } catch {
+        // ignore localStorage cleanup errors
+      }
+
+      // 4. Delete Firebase Auth account if signed in via Firebase Auth
+      if (auth.currentUser && auth.currentUser.uid === uid) {
+        try {
+          await deleteUser(auth.currentUser);
+        } catch (authErr: any) {
+          if (authErr?.code === 'auth/requires-recent-login') {
+            authCredentialNeedsReauth = true;
+          } else {
+            console.warn('Firebase Auth deleteUser skipped:', authErr);
+          }
+        }
+      }
+
+      // 5. Clear component state and sign out
+      setDbUser(null);
+      setStats(null);
+      setTransactions([]);
+      setSelectedInvoice(null);
+      setIsEditModalOpen(false);
+      setConfirmDeleteOpen(false);
+
+      await logOut();
+
+      if (authCredentialNeedsReauth) {
+        showToast('Profile data deleted. Sign in again if you want to remove your login credential.', 'info');
+      } else {
+        showToast('Profile and personal data permanently deleted.');
+      }
+    } catch (err: any) {
+      console.error('Error deleting profile:', err);
+      showToast(`Failed to delete profile: ${err?.message || 'Unknown error'}`, 'error');
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -238,7 +460,7 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
                       <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1">Display Name</label>
                       <input
                         type="text"
-                        placeholder="John Doe"
+                        placeholder="Enter your full name"
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#d11a2a] focus:ring-1 focus:ring-[#d11a2a]"
@@ -278,13 +500,11 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
                           const userExists = existingProfiles && existingProfiles.length > 0;
                           
                           if (!isLoginMode && userExists) {
-                            // Registering but user exists -> switch to login
                             setIsLoginMode(true);
-                            alert("An account with this number already exists. Proceeding to sign in.");
+                            showToast("An account with this number already exists. Proceeding to sign in.");
                           } else if (isLoginMode && !userExists) {
-                            // Signing in but user does not exist -> switch to register
                             setIsLoginMode(false);
-                            alert("No account found with this number. Please enter your name to register.");
+                            showToast("No account found with this number. Please enter your name to register.");
                             setLoading(false);
                             return;
                           }
@@ -446,16 +666,16 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
                   if (token && user) {
                     await dbService.update('profiles', user.uid, { fcm_token: token });
                     if (token.startsWith('mock_token')) {
-                      alert('Push notifications simulated! (Live push requires opening the app in a new tab)');
+                      showToast('In-app notification preferences saved. Open in a standalone browser tab for native background push.');
                     } else {
-                      alert('Push notifications enabled successfully!');
+                      showToast('Push notifications enabled successfully!');
                     }
                   } else {
-                    alert('Failed to enable push notifications. Please ensure you are not in Incognito mode and have granted permission.');
+                    showToast('Please grant browser notification permission to enable push alerts.', 'error');
                   }
                 } catch (e) {
                   console.error(e);
-                  alert('Error enabling notifications.');
+                  showToast('Error enabling notifications.', 'error');
                 }
               }} 
               className="bg-indigo-50 text-indigo-600 px-4 py-2 rounded-lg text-sm font-bold hover:bg-indigo-100 transition-colors shadow-sm flex items-center justify-center"
@@ -689,28 +909,38 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
               <div className="p-8 text-center text-slate-500 animate-pulse">Loading transactions...</div>
             ) : transactions.length > 0 ? (
               <div className="divide-y divide-slate-100">
-                {transactions.map((tx: any, idx: number) => (
-                  <div key={idx} className="p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50 transition-colors">
-                    <div>
-                      <p className="font-semibold text-slate-900">{tx.description || 'Premium Subscription'}</p>
-                      <div className="flex items-center text-sm text-slate-500 mt-1 space-x-3">
-                        <span className="flex items-center"><Calendar className="w-3 h-3 mr-1" /> {new Date(tx.created_at).toLocaleDateString()}</span>
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-600 text-xs font-medium border border-emerald-100">
-                          {tx.status || 'Paid'}
-                        </span>
+                {transactions.map((tx: any, idx: number) => {
+                  const txDate = toValidDate(tx.created_at);
+                  return (
+                    <div key={tx.id || idx} className="p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50 transition-colors">
+                      <div>
+                        <p className="font-semibold text-slate-900">{tx.description || 'Premium Subscription'}</p>
+                        <div className="flex items-center text-sm text-slate-500 mt-1 space-x-3">
+                          <span className="flex items-center">
+                            <Calendar className="w-3 h-3 mr-1" />
+                            {txDate ? txDate.toLocaleDateString() : 'Recent'}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-600 text-xs font-medium border border-emerald-100 capitalize">
+                            {tx.status || 'Paid'}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between sm:justify-end w-full sm:w-auto gap-4">
+                        <div className="text-lg font-bold text-slate-900">
+                          {formatTxCurrency(tx.amount, tx.currency)}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenInvoice(tx)}
+                          className="flex items-center text-sm font-medium text-[#d11a2a] hover:text-red-700 bg-red-50 hover:bg-red-100 px-3 py-1.5 rounded-lg transition-colors border border-red-100"
+                        >
+                          <Receipt className="w-4 h-4 mr-1.5" />
+                          Invoice
+                        </button>
                       </div>
                     </div>
-                    <div className="flex items-center justify-between sm:justify-end w-full sm:w-auto gap-4">
-                      <div className="text-lg font-bold text-slate-900">
-                        {tx.currency === 'INR' ? '₹' : '$'}{(tx.amount || 0).toFixed(2)}
-                      </div>
-                      <button className="flex items-center text-sm font-medium text-[#d11a2a] hover:text-red-700 bg-red-50 hover:bg-red-100 px-3 py-1.5 rounded-lg transition-colors border border-red-100">
-                        <Receipt className="w-4 h-4 mr-1.5" />
-                        Invoice
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div className="p-8 text-center">
@@ -726,7 +956,7 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
 
         <div className="mt-8 flex justify-end">
           <button 
-            onClick={handleDeleteProfile} 
+            onClick={() => setConfirmDeleteOpen(true)} 
             disabled={savingEdit}
             className="text-red-500 hover:text-red-700 font-semibold text-sm transition-colors border border-red-500 hover:bg-red-50 px-4 py-2 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
           >
@@ -751,6 +981,24 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
           </div>
           <div className="divide-y divide-slate-100">
             <button 
+              onClick={() => {
+                if (setFullScreenView) setFullScreenView('Help Center & FAQ');
+                else window.location.href = "?page=help";
+              }}
+              className="w-full p-4 flex items-center justify-between hover:bg-slate-50 transition-colors"
+            >
+              <div className="flex items-center">
+                <div className="w-8 h-8 bg-red-50 rounded-full flex items-center justify-center mr-3">
+                  <HelpCircle className="w-4 h-4 text-[#d11a2a]" />
+                </div>
+                <div className="text-left">
+                  <p className="text-sm font-semibold text-slate-800">Help Center & FAQ</p>
+                  <p className="text-xs text-slate-500">Search FAQs and track support tickets</p>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-slate-400" />
+            </button>
+            <button 
               onClick={() => window.location.href = "?page=terms"}
               className="w-full p-4 flex items-center justify-between hover:bg-slate-50 transition-colors"
             >
@@ -766,6 +1014,21 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
               <ChevronRight className="w-4 h-4 text-slate-400" />
             </button>
             <button 
+              onClick={() => window.location.href = "?page=privacy"}
+              className="w-full p-4 flex items-center justify-between hover:bg-slate-50 transition-colors"
+            >
+              <div className="flex items-center">
+                <div className="w-8 h-8 bg-slate-100 rounded-full flex items-center justify-center mr-3">
+                  <FileText className="w-4 h-4 text-slate-500" />
+                </div>
+                <div className="text-left">
+                  <p className="text-sm font-semibold text-slate-800">Privacy Policy</p>
+                  <p className="text-xs text-slate-500">How we safeguard your information</p>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-slate-400" />
+            </button>
+            <button 
               onClick={() => window.location.href = "?page=refund-policy"}
               className="w-full p-4 flex items-center justify-between hover:bg-slate-50 transition-colors"
             >
@@ -776,6 +1039,21 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
                 <div className="text-left">
                   <p className="text-sm font-semibold text-slate-800">Payment & Refund Policy</p>
                   <p className="text-xs text-slate-500">Read our refund and cancellation policies</p>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-slate-400" />
+            </button>
+            <button 
+              onClick={() => window.location.href = "?page=delete-account"}
+              className="w-full p-4 flex items-center justify-between hover:bg-slate-50 transition-colors"
+            >
+              <div className="flex items-center">
+                <div className="w-8 h-8 bg-slate-100 rounded-full flex items-center justify-center mr-3">
+                  <FileText className="w-4 h-4 text-slate-500" />
+                </div>
+                <div className="text-left">
+                  <p className="text-sm font-semibold text-slate-800">Account Deletion Policy</p>
+                  <p className="text-xs text-slate-500">Data deletion scope and timelines</p>
                 </div>
               </div>
               <ChevronRight className="w-4 h-4 text-slate-400" />
@@ -803,6 +1081,170 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
           </div>
         </div>
       </div>
+
+      {confirmDeleteOpen && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-[320]">
+          <div className="bg-white rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4 border border-slate-200">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-bold text-slate-900 text-lg">Delete Your Profile?</h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  This permanently deletes your profile, career stats, saved payment methods, wishlist items, support tickets, and signs you out. This action cannot be undone.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end space-x-2 pt-2">
+              <button
+                onClick={() => setConfirmDeleteOpen(false)}
+                disabled={savingEdit}
+                className="px-4 py-2 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleDeleteProfile}
+                disabled={savingEdit}
+                className="px-4 py-2 rounded-lg text-xs font-bold bg-red-600 hover:bg-red-700 text-white flex items-center gap-1.5 disabled:opacity-60"
+              >
+                {savingEdit && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{savingEdit ? 'Deleting...' : 'Delete Permanently'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selectedInvoice && (
+        <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-4 z-[320]">
+          <div className="bg-white rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col">
+            <div className="bg-[#d11a2a] text-white px-6 py-4 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center">
+                  <Receipt className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-[11px] uppercase tracking-wider font-bold text-red-100">Streamlify Billing Invoice</p>
+                  <h3 className="text-lg font-black">{selectedInvoice.invoiceNumber}</h3>
+                </div>
+              </div>
+              <button
+                onClick={() => setSelectedInvoice(null)}
+                className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 transition-colors"
+                aria-label="Close invoice"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-5 text-sm">
+              <div className="grid grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-100">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Billed To</p>
+                  <p className="font-bold text-slate-900 mt-1">{selectedInvoice.customerName}</p>
+                  {selectedInvoice.customerEmail && (
+                    <p className="text-xs text-slate-500">{selectedInvoice.customerEmail}</p>
+                  )}
+                  {selectedInvoice.customerPhone && (
+                    <p className="text-xs text-slate-500">{selectedInvoice.customerPhone}</p>
+                  )}
+                  {selectedInvoice.shippingAddress && (
+                    <p className="text-xs text-slate-500 mt-1">{selectedInvoice.shippingAddress}</p>
+                  )}
+                </div>
+                <div className="text-right space-y-1">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold border border-emerald-200">
+                    <CheckCircle2 className="w-3 h-3" />
+                    {selectedInvoice.status}
+                  </span>
+                  <p className="text-xs text-slate-500 pt-1">Date: <span className="font-semibold text-slate-800">{selectedInvoice.dateLabel}</span></p>
+                  <p className="text-xs text-slate-500">Method: <span className="font-semibold text-slate-800">{selectedInvoice.paymentMethod}</span></p>
+                  {selectedInvoice.orderId && (
+                    <p className="text-[11px] text-slate-400 break-all">Ref: {selectedInvoice.orderId}</p>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">Itemized Details</h4>
+                  {selectedInvoice.loadingDetails && (
+                    <span className="text-xs text-slate-400 flex items-center gap-1">
+                      <Loader2 className="w-3 h-3 animate-spin" /> Loading order items...
+                    </span>
+                  )}
+                </div>
+                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-500 uppercase">
+                      <tr>
+                        <th className="px-3 py-2.5 font-bold">Description</th>
+                        <th className="px-3 py-2.5 font-bold text-center">Qty</th>
+                        <th className="px-3 py-2.5 font-bold text-right">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {selectedInvoice.lineItems.map((item, i) => (
+                        <tr key={i} className="bg-white">
+                          <td className="px-3 py-3 font-medium text-slate-800">{item.description}</td>
+                          <td className="px-3 py-3 text-center text-slate-600">{item.qty}</td>
+                          <td className="px-3 py-3 text-right font-semibold text-slate-900">
+                            {formatTxCurrency(item.total, selectedInvoice.currency)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="border-t border-slate-100 pt-3 space-y-1.5 text-xs">
+                <div className="flex justify-between text-slate-500">
+                  <span>Subtotal</span>
+                  <span>{formatTxCurrency(selectedInvoice.subtotal, selectedInvoice.currency)}</span>
+                </div>
+                {selectedInvoice.discount > 0 && (
+                  <div className="flex justify-between text-emerald-600">
+                    <span>Discount</span>
+                    <span>-{formatTxCurrency(selectedInvoice.discount, selectedInvoice.currency)}</span>
+                  </div>
+                )}
+                {selectedInvoice.shipping > 0 && (
+                  <div className="flex justify-between text-slate-500">
+                    <span>Shipping</span>
+                    <span>{formatTxCurrency(selectedInvoice.shipping, selectedInvoice.currency)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between items-center pt-2 border-t border-slate-100 text-base font-black text-slate-900">
+                  <span>Total Paid</span>
+                  <span>{formatTxCurrency(selectedInvoice.total, selectedInvoice.currency)}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2">
+              <button
+                onClick={() => setSelectedInvoice(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-200 bg-slate-100 transition-colors"
+              >
+                Close
+              </button>
+              <button
+                onClick={() => {
+                  ExportService.exportInvoiceToPDF(selectedInvoice);
+                  showToast('Invoice PDF downloaded.');
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#d11a2a] hover:bg-red-700 transition-colors flex items-center gap-1.5 shadow-sm"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Download PDF Invoice
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <TermsConsentModal 
         isOpen={showTermsModal} 
@@ -911,6 +1353,18 @@ const Profile = ({ setFullScreenView }: { setFullScreenView?: (view: string | nu
                 className="w-full py-3 mt-2 bg-[#d11a2a] hover:bg-red-700 text-white rounded-xl font-bold transition-all shadow-md active:scale-95 disabled:opacity-70 flex justify-center items-center"
               >
                 {savingEdit ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Save Profile'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEditModalOpen(false);
+                  setConfirmDeleteOpen(true);
+                }}
+                disabled={savingEdit}
+                className="w-full py-2.5 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 rounded-xl font-bold text-xs transition-colors"
+              >
+                Delete Profile & Data
               </button>
             </div>
           </div>

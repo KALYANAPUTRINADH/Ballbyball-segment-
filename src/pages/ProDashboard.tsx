@@ -4,6 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { ProBadge } from '../components/ProBadge';
 import { USA_STATES, USA_CITIES } from '../data/locations';
 import { LocationSelectorModal } from '../components/LocationSelectorModal';
+import { dbService } from '../lib/database';
 
 interface ProDashboardProps {
   onBack: () => void;
@@ -40,22 +41,31 @@ export const ProDashboard: React.FC<ProDashboardProps> = ({ onBack }) => {
   const [locationFilter, setLocationFilter] = useState('All');
   const [showLocationModal, setShowLocationModal] = useState(false);
   const [formatFilter, setFormatFilter] = useState('All');
+  const [confirmModal, setConfirmModal] = useState<{ title: string; message: string; onConfirm: () => Promise<void> | void } | null>(null);
   
   React.useEffect(() => {
-    import('../lib/database').then(({ dbService }) => {
-      if (user?.uid) {
-        dbService.subscribe('teams', { owner_id: user.uid }, (data) => {
-          setTeams(data || []);
-        });
-        dbService.subscribe('tournaments', {}, (data) => {
-          setTournaments(data || []);
-        });
-        dbService.get('performance_stats', user.uid).then(data => {
-          setStats(data || {});
-        });
-      }
+    if (!user?.uid) return;
+    let isMounted = true;
+    const unsubTeams = dbService.subscribe('teams', { owner_id: user.uid }, (data) => {
+      if (isMounted) setTeams(data || []);
     });
-  }, [user]);
+    const unsubTournaments = dbService.subscribe('tournaments', {}, (data) => {
+      if (isMounted) setTournaments(data || []);
+    });
+    dbService.get('performance_stats', user.uid)
+      .then((data) => {
+        if (isMounted) setStats(data || {});
+      })
+      .catch(() => {
+        if (isMounted) setStats({});
+      });
+
+    return () => {
+      isMounted = false;
+      unsubTeams();
+      unsubTournaments();
+    };
+  }, [user?.uid]);
 
   const handleCreateTeam = async () => {
     if (!newTeamName.trim()) return;
@@ -90,21 +100,30 @@ export const ProDashboard: React.FC<ProDashboardProps> = ({ onBack }) => {
     setSelectedTeamId(null);
   };
 
-  const handleRemoveMember = async (teamId: string, memberIndex: number) => {
+  const handleRemoveMember = (teamId: string, memberIndex: number) => {
     const team = teams.find(t => t.id === teamId);
     if (!team) return;
-    if (!confirm('Remove this member from the squad?')) return;
-
-    const { dbService } = await import('../lib/database');
-    const updatedMembers = [...(team.members || [])];
-    updatedMembers.splice(memberIndex, 1);
-    await dbService.update('teams', teamId, { members: updatedMembers });
+    setConfirmModal({
+      title: 'Remove Squad Member',
+      message: 'Remove this member from the squad?',
+      onConfirm: async () => {
+        const { dbService } = await import('../lib/database');
+        const updatedMembers = [...(team.members || [])];
+        updatedMembers.splice(memberIndex, 1);
+        await dbService.update('teams', teamId, { members: updatedMembers });
+      }
+    });
   };
 
-  const handleDeleteTeam = async (teamId: string, teamName: string) => {
-    if (!confirm(`Are you sure you want to delete "${teamName}"?`)) return;
-    const { dbService } = await import('../lib/database');
-    await dbService.remove('teams', teamId);
+  const handleDeleteTeam = (teamId: string, teamName: string) => {
+    setConfirmModal({
+      title: 'Delete Team',
+      message: `Are you sure you want to delete "${teamName}"?`,
+      onConfirm: async () => {
+        const { dbService } = await import('../lib/database');
+        await dbService.remove('teams', teamId);
+      }
+    });
   };
 
   const handleDownloadReport = () => {
@@ -112,7 +131,7 @@ export const ProDashboard: React.FC<ProDashboardProps> = ({ onBack }) => {
     const wickets = stats?.wickets || 0;
     const matches = stats?.matches || 0;
     const balls = stats?.balls || 0;
-    const sr = balls > 0 ? ((runs / balls) * 100).toFixed(2) : '0.00';
+    const sr = balls > 0 ? ((runs / balls) * 100).toFixed(2) : (stats?.strike_rate || stats?.strikeRate || 0);
 
     const csvContent = [
       ['Metric', 'Value'],
@@ -121,8 +140,8 @@ export const ProDashboard: React.FC<ProDashboardProps> = ({ onBack }) => {
       ['Total Runs Scored', runs],
       ['Total Wickets Taken', wickets],
       ['Strike Rate', sr],
-      ['Consistency Index', `${stats?.consistency || 85}/100`],
-      ['Highest Score', stats?.highestScore || 0],
+      ['Consistency Index', `${stats?.consistency ?? 0}/100`],
+      ['Highest Score', stats?.highestScore || stats?.highest_score || 0],
       ['Generated On', new Date().toLocaleDateString()]
     ].map(e => e.join(',')).join('\n');
 
@@ -212,22 +231,29 @@ export const ProDashboard: React.FC<ProDashboardProps> = ({ onBack }) => {
                     <p className="text-slate-500 text-xs mt-1">Based on last 10 matches</p>
                   </div>
                   <div className="bg-emerald-100 text-emerald-700 font-bold px-2 py-1 rounded-lg flex items-center text-xs">
-                    <TrendingUp className="w-3 h-3 mr-1" /> {stats?.matches > 0 ? '+5%' : '+0%'}
+                    <TrendingUp className="w-3 h-3 mr-1" /> {stats?.matches > 0 ? `${stats.matches} Matches` : 'No matches'}
                   </div>
                </div>
-               <div className="flex items-end space-x-2 h-32 mt-6">
-                  {(stats?.recentScores || [45, 62, 18, 85, 34, 72, 91, 28, 55, 68]).map((h: number, i: number) => (
-                    <div key={i} className="flex-1 flex flex-col justify-end items-center group relative">
-                      <div className="absolute -top-7 opacity-0 group-hover:opacity-100 bg-slate-900 text-white text-[10px] font-bold px-1.5 py-0.5 rounded transition-opacity pointer-events-none z-20">
-                        {h} runs
+               {Array.isArray(stats?.recentScores) && stats.recentScores.length > 0 ? (
+                 <div className="flex items-end space-x-2 h-32 mt-6">
+                    {stats.recentScores.map((h: number, i: number) => (
+                      <div key={i} className="flex-1 flex flex-col justify-end items-center group relative">
+                        <div className="absolute -top-7 opacity-0 group-hover:opacity-100 bg-slate-900 text-white text-[10px] font-bold px-1.5 py-0.5 rounded transition-opacity pointer-events-none z-20">
+                          {h} runs
+                        </div>
+                        <div className="w-full bg-indigo-100 rounded-t-md group-hover:bg-indigo-200 transition-colors" style={{ height: `${Math.min(100, Math.max(15, h))}%` }}>
+                           <div className="w-full bg-indigo-500 rounded-t-md group-hover:bg-indigo-600 transition-colors" style={{ height: `${Math.min(100, Math.max(10, h > 50 ? h - 20 : h))}%` }}></div>
+                        </div>
+                        <span className="text-[9px] text-slate-400 font-mono mt-1">M{i+1}</span>
                       </div>
-                      <div className="w-full bg-indigo-100 rounded-t-md group-hover:bg-indigo-200 transition-colors" style={{ height: `${Math.min(100, Math.max(15, h))}%` }}>
-                         <div className="w-full bg-indigo-500 rounded-t-md group-hover:bg-indigo-600 transition-colors" style={{ height: `${Math.min(100, Math.max(10, h > 50 ? h - 20 : h))}%` }}></div>
-                      </div>
-                      <span className="text-[9px] text-slate-400 font-mono mt-1">M{i+1}</span>
-                    </div>
-                  ))}
-               </div>
+                    ))}
+                 </div>
+               ) : (
+                 <div className="h-28 mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 flex flex-col items-center justify-center text-center px-4">
+                   <p className="text-xs font-semibold text-slate-600">No recent match scores recorded yet</p>
+                   <p className="text-[11px] text-slate-400 mt-0.5">Score or complete matches to populate your last-10 performance trend.</p>
+                 </div>
+               )}
             </div>
 
             <div className="grid grid-cols-2 gap-4">
@@ -235,13 +261,13 @@ export const ProDashboard: React.FC<ProDashboardProps> = ({ onBack }) => {
                   <div className="flex items-center text-slate-500 mb-2">
                     <Activity className="w-4 h-4 mr-1.5 text-indigo-500" /> <span className="text-xs font-bold uppercase tracking-wider">Consistency</span>
                   </div>
-                  <div className="text-2xl font-black text-slate-800">{stats?.consistency || 85}<span className="text-sm font-normal text-slate-500">/100</span></div>
+                  <div className="text-2xl font-black text-slate-800">{stats?.consistency ?? 0}<span className="text-sm font-normal text-slate-500">/100</span></div>
                </div>
                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
                   <div className="flex items-center text-slate-500 mb-2">
                     <Zap className="w-4 h-4 mr-1.5 text-amber-500" /> <span className="text-xs font-bold uppercase tracking-wider">Strike Rate</span>
                   </div>
-                  <div className="text-2xl font-black text-slate-800">{stats?.balls ? ((stats.runs || 0) / stats.balls * 100).toFixed(1) : (stats?.strikeRate || '138.4')}</div>
+                  <div className="text-2xl font-black text-slate-800">{stats?.balls ? ((stats.runs || 0) / stats.balls * 100).toFixed(1) : (stats?.strike_rate || stats?.strikeRate ? Number(stats.strike_rate || stats.strikeRate).toFixed(1) : '0.0')}</div>
                </div>
             </div>
 
@@ -264,17 +290,21 @@ export const ProDashboard: React.FC<ProDashboardProps> = ({ onBack }) => {
                <div className="p-4 divide-y divide-slate-100">
                   <div className="py-3 flex justify-between items-center">
                     <div>
-                      <div className="font-bold text-slate-800 text-sm mb-0.5">Runs Prediction</div>
-                      <div className="text-xs text-slate-500">Next 5 matches expected average</div>
+                      <div className="font-bold text-slate-800 text-sm mb-0.5">Runs Per Match</div>
+                      <div className="text-xs text-slate-500">Career scoring average across logged matches</div>
                     </div>
-                    <div className="font-black text-lg text-indigo-600">{stats?.matches ? ((stats.runs || 0) / stats.matches).toFixed(1) : '42.5'}</div>
+                    <div className="font-black text-lg text-indigo-600">{stats?.matches > 0 ? ((stats.runs || 0) / stats.matches).toFixed(1) : '0.0'}</div>
                   </div>
                   <div className="py-3 flex justify-between items-center">
                     <div>
                       <div className="font-bold text-slate-800 text-sm mb-0.5">Form Status</div>
-                      <div className="text-xs text-slate-500">Based on recent impact</div>
+                      <div className="text-xs text-slate-500">Based on logged match impact</div>
                     </div>
-                    <div className="px-2.5 py-1 bg-amber-100 text-amber-700 rounded-lg text-xs font-bold">PEAKING FORM</div>
+                    <div className="px-2.5 py-1 bg-amber-100 text-amber-700 rounded-lg text-xs font-bold">
+                      {stats?.matches > 0
+                        ? (((stats.runs || 0) / stats.matches) >= 35 ? 'STRONG FORM' : 'ACTIVE')
+                        : 'NO DATA YET'}
+                    </div>
                   </div>
                   <div className="py-3 flex justify-between items-center">
                     <div>
@@ -719,43 +749,32 @@ export const ProDashboard: React.FC<ProDashboardProps> = ({ onBack }) => {
               </button>
             </div>
             <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
-              <div className="bg-amber-50 border border-amber-200 p-3 rounded-xl flex items-start space-x-3">
-                <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-                <p className="text-xs text-amber-900 leading-relaxed font-medium">
-                  Analysis indicates susceptibility to short-pitched deliveries outside off stump during early overs.
-                </p>
-              </div>
-
-              <div>
-                <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">Dismissal Types Breakdown</h4>
-                <div className="space-y-2">
-                  {[
-                    { label: 'Caught (Outfield)', pct: 45, color: 'bg-indigo-500' },
-                    { label: 'LBW (In-swinger)', pct: 25, color: 'bg-amber-500' },
-                    { label: 'Bowled (Pace)', pct: 20, color: 'bg-rose-500' },
-                    { label: 'Run Out', pct: 10, color: 'bg-slate-400' },
-                  ].map((item, idx) => (
-                    <div key={idx} className="space-y-1">
-                      <div className="flex justify-between text-xs font-bold text-slate-700">
-                        <span>{item.label}</span>
-                        <span>{item.pct}%</span>
+              {Array.isArray(stats?.dismissals) && stats.dismissals.length > 0 ? (
+                <div>
+                  <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">Dismissal Types Breakdown</h4>
+                  <div className="space-y-2">
+                    {stats.dismissals.map((item: any, idx: number) => (
+                      <div key={idx} className="space-y-1">
+                        <div className="flex justify-between text-xs font-bold text-slate-700">
+                          <span>{item.label}</span>
+                          <span>{item.pct}%</span>
+                        </div>
+                        <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                          <div className="bg-indigo-500 h-full rounded-full" style={{ width: `${Math.min(100, Math.max(0, item.pct || 0))}%` }}></div>
+                        </div>
                       </div>
-                      <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
-                        <div className={`${item.color} h-full rounded-full`} style={{ width: `${item.pct}%` }}></div>
-                      </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              </div>
-
-              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
-                <h4 className="text-xs font-bold text-slate-800 flex items-center">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 mr-1.5" /> Recommended Drill
-                </h4>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Practice back-foot punches and soft hands against off-cutters to lower early dismissal risk by up to 35%.
-                </p>
-              </div>
+              ) : (
+                <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl text-center space-y-2">
+                  <AlertCircle className="w-6 h-6 text-slate-400 mx-auto" />
+                  <p className="text-xs font-semibold text-slate-700">No dismissal breakdown logged yet</p>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Complete or log matches with ball-by-ball dismissal data to inspect dismissal patterns and training focus areas.
+                  </p>
+                </div>
+              )}
             </div>
             <div className="p-3 bg-slate-50 border-t border-slate-100 text-right">
               <button 
@@ -814,6 +833,38 @@ export const ProDashboard: React.FC<ProDashboardProps> = ({ onBack }) => {
         onSelectLocation={(loc) => setLocationFilter(loc)}
         title="Filter Tournaments by Location"
       />
+
+      {/* Confirmation Modal */}
+      {confirmModal && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-sm rounded-2xl shadow-xl overflow-hidden border border-slate-200">
+            <div className="p-5">
+              <h3 className="font-bold text-slate-900 text-base mb-2">{confirmModal.title}</h3>
+              <p className="text-xs text-slate-600 leading-relaxed">{confirmModal.message}</p>
+            </div>
+            <div className="p-3 bg-slate-50 border-t border-slate-100 flex space-x-2">
+              <button
+                type="button"
+                onClick={() => setConfirmModal(null)}
+                className="flex-1 py-2 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs font-bold hover:bg-slate-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const action = confirmModal.onConfirm;
+                  setConfirmModal(null);
+                  await action();
+                }}
+                className="flex-1 py-2 bg-rose-600 text-white rounded-xl text-xs font-bold hover:bg-rose-700"
+              >
+                Confirm
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

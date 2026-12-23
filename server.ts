@@ -221,7 +221,8 @@ app.get("/api/firebase-config", (req, res) => {
 app.get("/api/config", (req, res) => {
   res.json({
     razorpayKeyId: process.env.RAZORPAY_KEY_ID || 'rzp_live_TFiA0nbeLZ9yWg',
-    stripePublicKey: process.env.STRIPE_PUBLIC_KEY || ''
+    stripePublicKey: process.env.STRIPE_PUBLIC_KEY || '',
+    stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY)
   });
 });
 
@@ -299,15 +300,20 @@ app.get('/api/auth/check-phone', async (req, res) => {
 
 
 app.post("/api/payments/verify", requireAuth, async (req: AuthRequest, res) => {
-  const { provider, orderId, transactionId, amount, description } = req.body;
-  // In a real app, you would query Stripe or Razorpay to verify the transaction.
-  // Here we assume if it hits this authenticated endpoint with a valid transaction ID, we grant pro status.
+  const { provider, orderId, transactionId, amount, description, plan } = req.body || {};
   try {
     const userId = (req as any).user.uid;
-    const rawAmount = amount || 49;
+    const rawAmount = Number(amount) || 249;
     const rawDescription = description || 'Streamlify Pro Subscription';
     
-    const planDuration = rawAmount === 399 || rawAmount > 100 ? 'yearly' : 'monthly';
+    const planDuration: 'monthly' | 'yearly' =
+      plan === 'yearly' ||
+      rawDescription.toLowerCase().includes('yearly') ||
+      rawAmount >= 2000 ||
+      (provider === 'stripe' && rawAmount >= 25)
+        ? 'yearly'
+        : 'monthly';
+
     const expiryDate = new Date();
     if (planDuration === 'yearly') {
       expiryDate.setFullYear(expiryDate.getFullYear() + 1);
@@ -317,7 +323,11 @@ app.post("/api/payments/verify", requireAuth, async (req: AuthRequest, res) => {
 
     await db.collection('profiles').doc(userId).set({ 
       is_pro: true,
-      pro_expiration_date: expiryDate.toISOString()
+      subscription_status: 'active',
+      plan_interval: planDuration,
+      pro_expiration_date: expiryDate.toISOString(),
+      cancelled_at: null,
+      updated_at: new Date().toISOString()
     }, { merge: true });
 
     // Calculate and convert into dollars for rupees (1 USD = 83 INR)
@@ -472,15 +482,11 @@ app.post('/api/store/notify-restock', requireAuth, async (req: AuthRequest, res)
 
 // Stripe Integration
 const createStripeCheckoutSession = async (req: any, res: any) => {
-  const { amount = 2.99, description = 'Streamlify Pro Subscription', currency = 'usd' } = req.body || {};
+  const { amount = 2.99, description = 'Streamlify Pro Subscription', currency = 'usd', plan = 'monthly' } = req.body || {};
   try {
     if (!process.env.STRIPE_SECRET_KEY) {
-      const origin = req.headers.origin || 'http://localhost:3000';
-      return res.json({
-        id: 'cs_demo_' + Date.now(),
-        url: `${origin}/?payment=success&provider=stripe&amount=${amount}`,
-        simulated: true,
-        message: 'STRIPE_SECRET_KEY is not configured on server. Generated simulated checkout URL.'
+      return res.status(503).json({
+        error: 'STRIPE_SECRET_KEY is not configured on the server. Stripe checkout is unavailable.'
       });
     }
 
@@ -494,6 +500,7 @@ const createStripeCheckoutSession = async (req: any, res: any) => {
       ? Math.round(Number(amount) || 2.99) 
       : Math.round((Number(amount) || 2.99) * 100);
 
+    const safePlan = plan === 'yearly' ? 'yearly' : 'monthly';
     const origin = req.headers.origin || 'http://localhost:3000';
     const session = await stripe.checkout.sessions.create({
       payment_method_types: ['card'],
@@ -517,7 +524,7 @@ const createStripeCheckoutSession = async (req: any, res: any) => {
         },
       ],
       mode: 'payment',
-      success_url: `${origin}/success?payment=success&provider=stripe&amount=${amount}&currency=${curr}`,
+      success_url: `${origin}/success?payment=success&provider=stripe&plan=${safePlan}&amount=${amount}&currency=${curr}`,
       cancel_url: `${origin}/?payment=cancel`,
     });
     res.json({ id: session.id, url: session.url });
@@ -613,92 +620,6 @@ app.get("/api/status", (req, res) => {
 });
 
 // 2. API - Return preset crickets match analyses
-
-// Proxy server endpoints for mock data
-app.get("/api/mock-data/performance/:sport", (req, res) => {
-  const sport = req.params.sport.toLowerCase();
-  
-  if (sport === 'cricket') {
-    return res.json({
-      cricketStrikeRateData: [
-        { match: 'Match 1', sr: 120, avg: 135 },
-        { match: 'Match 2', sr: 145, avg: 135 },
-        { match: 'Match 3', sr: 110, avg: 135 },
-        { match: 'Match 4', sr: 160, avg: 135 },
-        { match: 'Match 5', sr: 155, avg: 135 },
-      ],
-      cricketBowlingData: [
-        { match: 'Match 1', wickets: 2, economy: 6.5 },
-        { match: 'Match 2', wickets: 0, economy: 8.2 },
-        { match: 'Match 3', wickets: 3, economy: 5.4 },
-        { match: 'Match 4', wickets: 1, economy: 7.1 },
-        { match: 'Match 5', wickets: 4, economy: 4.8 },
-      ]
-    });
-  } else if (sport === 'football') {
-    return res.json({
-      footballPossessionData: [
-        { match: 'Match 1', possession: 55, passAccuracy: 82 },
-        { match: 'Match 2', possession: 60, passAccuracy: 88 },
-        { match: 'Match 3', possession: 45, passAccuracy: 75 },
-        { match: 'Match 4', possession: 65, passAccuracy: 90 },
-        { match: 'Match 5', possession: 50, passAccuracy: 79 },
-      ],
-      footballAttackingData: [
-        { name: 'Shots', A: 12, fullMark: 20 },
-        { name: 'On Target', A: 6, fullMark: 20 },
-        { name: 'Key Passes', A: 8, fullMark: 20 },
-        { name: 'Dribbles', A: 15, fullMark: 20 },
-        { name: 'Crosses', A: 7, fullMark: 20 },
-      ]
-    });
-  } else if (sport === 'basketball') {
-    return res.json({
-      basketballShootingData: [
-        { match: 'Match 1', fg: 45, '3pt': 33 },
-        { match: 'Match 2', fg: 52, '3pt': 40 },
-        { match: 'Match 3', fg: 38, '3pt': 25 },
-        { match: 'Match 4', fg: 60, '3pt': 50 },
-        { match: 'Match 5', fg: 48, '3pt': 35 },
-      ],
-      basketballStatsMap: [
-        { name: 'Points', value: 24 },
-        { name: 'Rebounds', value: 8 },
-        { name: 'Assists', value: 6 },
-        { name: 'Steals', value: 2 },
-        { name: 'Blocks', value: 1 },
-      ]
-    });
-  } else if (sport === 'tennis') {
-    return res.json({
-      tennisServeData: [
-        { match: 'Match 1', firstServe: 65, aces: 5 },
-        { match: 'Match 2', firstServe: 72, aces: 8 },
-        { match: 'Match 3', firstServe: 58, aces: 3 },
-        { match: 'Match 4', firstServe: 68, aces: 6 },
-        { match: 'Match 5', firstServe: 75, aces: 10 },
-      ]
-    });
-  }
-  
-  return res.json({
-    defaultPerformanceData: [
-      { metric: 'Game 1', score: 75, average: 70 },
-      { metric: 'Game 2', score: 82, average: 70 },
-      { metric: 'Game 3', score: 68, average: 70 },
-      { metric: 'Game 4', score: 90, average: 70 },
-      { metric: 'Game 5', score: 85, average: 70 },
-    ]
-  });
-});
-
-app.get("/api/mock-data/analytics", (req, res) => {
-  res.json({
-    completed: 12,
-    upcoming: 5,
-    ongoing: 2
-  });
-});
 
 app.get("/api/preset-matches", (req, res) => {
   res.json(PRESET_MATCHES);
@@ -850,174 +771,11 @@ app.get("/api/proxy-video", async (req, res) => {
   }
 });
 
-// Helper function to generate simulated delivery segmentation results
-function getSimulatedAnalysis(videoName: string | undefined, simulatedOverNumber: number) {
-  const simulatedOver = Number(simulatedOverNumber) || 1;
-  return {
-    matchTitle: videoName ? `Processed: ${videoName}` : "AI Analysed Live Footage Stream",
-    venue: "Live Detected Venue Feed",
-    description: "Automated analysis completed cleanly. Replays and broadcast interruptions deleted from timeline.",
-    deliveries: [
-      {
-        over: simulatedOver,
-        ball: 1,
-        startTime: 0.1,
-        endTime: 9.1,
-        bowlerReleaseTime: 3.1,
-        batsmanHitTime: 3.8,
-        ballOutcome: "Dot Ball",
-        runs: 0,
-        wicket: false,
-        extra: false,
-        bowler: "Bowler1",
-        batsman: "Batter1",
-        description: "Delivery 1 of over.",
-        cameraAngles: ["Bowler End Zoom", "Fielder Slip Track"],
-        hasReplay: false,
-        visualMarkers: [
-          { time: 3.1, label: "Release", type: "bowler_release" },
-          { time: 3.8, label: "Strike", type: "batsman_hit" }
-        ]
-      },
-      {
-        over: simulatedOver,
-        ball: 2,
-        startTime: 14.1,
-        endTime: 23.5,
-        bowlerReleaseTime: 16.5,
-        batsmanHitTime: undefined,
-        ballOutcome: "Wide",
-        runs: 1,
-        wicket: false,
-        extra: true,
-        isWide: true,
-        bowler: "Bowler1",
-        batsman: "Batter1",
-        description: "Wide ball outside off stump.",
-        cameraAngles: ["Bowler End Zoom", "Wicketkeeper Cam"],
-        hasReplay: false,
-        visualMarkers: [
-          { time: 16.5, label: "Release", type: "bowler_release" },
-        ]
-      },
-      {
-        over: simulatedOver,
-        ball: 2,
-        startTime: 29.0,
-        endTime: 39.5,
-        bowlerReleaseTime: 31.5,
-        batsmanHitTime: 32.2,
-        ballOutcome: "4 Runs",
-        runs: 4,
-        wicket: false,
-        extra: false,
-        bowler: "Bowler1",
-        batsman: "Batter1",
-        description: "FOUR! Brilliant drive.",
-        cameraAngles: ["Bowler End Zoom", "Boundary Pan Cam"],
-        hasReplay: false,
-        visualMarkers: [
-          { time: 31.5, label: "Release", type: "bowler_release" },
-          { time: 32.2, label: "Strike", type: "batsman_hit" }
-        ]
-      },
-      {
-        over: simulatedOver,
-        ball: 3,
-        startTime: 45.0,
-        endTime: 55.0,
-        bowlerReleaseTime: 47.5,
-        batsmanHitTime: 48.2,
-        ballOutcome: "1 Run",
-        runs: 1,
-        wicket: false,
-        extra: false,
-        bowler: "Bowler1",
-        batsman: "Batter1",
-        description: "Taps it to single and runs.",
-        cameraAngles: ["Action Cam"],
-        hasReplay: false,
-        visualMarkers: [
-          { time: 47.5, label: "Release", type: "bowler_release" }
-        ]
-      },
-      {
-        over: simulatedOver,
-        ball: 4,
-        startTime: 60.0,
-        endTime: 70.0,
-        bowlerReleaseTime: 62.5,
-        batsmanHitTime: 63.2,
-        ballOutcome: "Dot Ball",
-        runs: 0,
-        wicket: false,
-        extra: false,
-        bowler: "Bowler1",
-        batsman: "Batter1",
-        description: "Defends back to bowler.",
-        cameraAngles: ["Bowler End Zoom"],
-        hasReplay: false,
-        visualMarkers: [
-          { time: 62.5, label: "Release", type: "bowler_release" }
-        ]
-      },
-      {
-        over: simulatedOver,
-        ball: 5,
-        startTime: 75.0,
-        endTime: 85.0,
-        bowlerReleaseTime: 77.5,
-        batsmanHitTime: 78.2,
-        ballOutcome: "6 Runs",
-        runs: 6,
-        wicket: false,
-        extra: false,
-        bowler: "Bowler1",
-        batsman: "Batter1",
-        description: "Hooks it over fine leg for a six.",
-        cameraAngles: ["Bowler End Zoom", "Boundary Pan Cam"],
-        hasReplay: false,
-        visualMarkers: [
-          { time: 77.5, label: "Release", type: "bowler_release" },
-          { time: 78.2, label: "Strike", type: "batsman_hit" }
-        ]
-      },
-      {
-        over: simulatedOver,
-        ball: 6,
-        startTime: 90.0,
-        endTime: 100.0,
-        bowlerReleaseTime: 92.5,
-        batsmanHitTime: 93.2,
-        ballOutcome: "Wicket",
-        runs: 0,
-        wicket: true,
-        extra: false,
-        bowler: "Bowler1",
-        batsman: "Batter1",
-        description: "Clean bowled! The off stump is knocked back.",
-        cameraAngles: ["Bowler End Zoom", "Stump Cam"],
-        hasReplay: false,
-        visualMarkers: [
-          { time: 92.5, label: "Release", type: "bowler_release" }
-        ]
-      }
-    ]
-  };
-}
-
-// 3. API - segment a uploaded base64 / dummy video using mock engine
 app.post("/api/segment", requireAuth, async (req, res) => {
-  const { videoName, simulatedOverNumber = 1 } = req.body;
-  console.log(`Received segmentation request. Name: ${videoName || "uploaded_video.mp4"}`);
-
-  console.log("Serving high-quality simulated delivery segmentation analytics");
-  const result = getSimulatedAnalysis(videoName, simulatedOverNumber);
-  
-  // Simulate 1.5 seconds delay for realistic "AI Processing" feeling
-  setTimeout(() => {
-    res.json({ success: true, analysis: result, isMocked: true });
-  }, 1500);
+  return res.status(501).json({
+    success: false,
+    error: "Server-side AI video segmentation is not configured. Use in-browser video upload and client-side scorecard OCR segmentation."
+  });
 });
 
 // WebAuthn Passkey Routes

@@ -15,11 +15,11 @@ export default function DeleteAccountPolicy() {
         </div>
         <div className="space-y-4 text-sm leading-relaxed">
           <h2 className="text-lg font-bold mt-6 mb-2">How to Delete Your Account</h2>
-          <p>If you wish to delete your account and all associated data from Cricket Delivery, you can do so directly within the app or by contacting our support team.</p>
+          <p>If you wish to delete your account and all associated data from Streamlify, you can do so directly within the app or by contacting our support team.</p>
           
           <h3 className="font-bold mt-4">Option 1: In-App Deletion</h3>
           <ol className="list-decimal pl-5 space-y-1">
-            <li>Open the Cricket Delivery app and log in.</li>
+            <li>Open the Streamlify app and log in.</li>
             <li>Navigate to your <strong>Profile</strong> by tapping the Profile icon in the bottom navigation.</li>
             <li>Tap on the <strong>Edit Profile</strong> button.</li>
             <li>Scroll to the bottom of the edit screen and tap <strong>Delete Account</strong>.</li>

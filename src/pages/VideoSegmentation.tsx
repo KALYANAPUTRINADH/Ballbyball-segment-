@@ -224,7 +224,8 @@ const extractVideoSegmentDirect = async (
   const [simulatedOver, setSimulatedOver] = useState(1);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [apiStatus, setApiStatus] = useState<ApiStatus>({ hasApiKey: false, currentTime: "" });
-  const [useSimulationMode, setUseSimulationMode] = useState(true);
+  const [useSimulationMode, setUseSimulationMode] = useState(false);
+  const [showClearVaultConfirm, setShowClearVaultConfirm] = useState(false);
   const [leakedKeyWarning, setLeakedKeyWarning] = useState<boolean>(false);
   const [activeTelemetryTab, setActiveTelemetryTab] = useState<"waveform" | "speedTrend" | "motion" | "wickets" | "calibration">("speedTrend");
   const [isCalibratingSpeed, setIsCalibratingSpeed] = useState(false);
@@ -466,7 +467,7 @@ const extractVideoSegmentDirect = async (
 
   // Live Stream & Pasted Remote Stream fields
   const [isLiveStreaming, setIsLiveStreaming] = useState(false);
-  const [liveStreamUrl, setLiveStreamUrl] = useState("https://storage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4");
+  const [liveStreamUrl, setLiveStreamUrl] = useState("");
   const [customStreamInput, setCustomStreamInput] = useState("");
   const [activeSourceType, setActiveSourceType] = useState<"preset" | "stream" | "camera" | "upload">("preset");
   const [isConnectingStream, setIsConnectingStream] = useState(false);
@@ -563,8 +564,12 @@ const extractVideoSegmentDirect = async (
   // Live Streaming Simulation engine removed. Only OCR scanning will govern generated clips.
   
   const startLiveSimulation = async (streamUrl: string) => {
+    let selectedUrl = (streamUrl || "").trim();
+    if (!selectedUrl) {
+      addLog("Please provide a valid live stream or video URL before connecting.");
+      return;
+    }
     setIsConnectingStream(true);
-    let selectedUrl = streamUrl || "https://storage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4";
     let streamTitle = "LIVE - Broadcast Stream Feed";
     
     try {
@@ -4981,18 +4986,7 @@ const extractVideoSegmentDirect = async (
 
                 {extractedClips.length > 0 && (
                   <button
-                    onClick={() => {
-                      if (confirm("Are you sure you want to clear your extracted clips library? All active links will be revoked.")) {
-                        extractedClips.forEach(c => {
-                          try {
-                             if (c.downloadUrl) URL.revokeObjectURL(c.downloadUrl);
-                             URL.revokeObjectURL(c.url);
-                          } catch(err){}
-                        });
-                        setExtractedClips([]);
-                        setPlayingClip(null);
-                      }
-                    }}
+                    onClick={() => setShowClearVaultConfirm(true)}
                     className="text-[10px] text-red-500 hover:text-red-400 font-mono flex items-center gap-1 hover:underline transition self-end sm:self-auto cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" /> Clear Vault
@@ -5641,6 +5635,42 @@ const extractVideoSegmentDirect = async (
 
       
 
+      {showClearVaultConfirm && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[120] flex items-center justify-center p-4">
+          <div className="bg-[#16161c] border border-[#2a2a32] rounded-2xl max-w-sm w-full p-5 text-white shadow-2xl space-y-4">
+            <h4 className="text-sm font-bold">Clear Extracted Clips Vault?</h4>
+            <p className="text-xs text-[#a1a1a6] leading-relaxed">
+              All extracted clip object URLs from this session will be revoked and removed from the library.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setShowClearVaultConfirm(false)}
+                className="flex-1 py-2 rounded-lg bg-[#23232c] hover:bg-[#2d2d38] text-xs font-semibold text-white"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  extractedClips.forEach(c => {
+                    try {
+                      if (c.downloadUrl) URL.revokeObjectURL(c.downloadUrl);
+                      URL.revokeObjectURL(c.url);
+                    } catch (err) {}
+                  });
+                  setExtractedClips([]);
+                  setPlayingClip(null);
+                  setShowClearVaultConfirm(false);
+                }}
+                className="flex-1 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-bold text-white"
+              >
+                Clear Vault
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

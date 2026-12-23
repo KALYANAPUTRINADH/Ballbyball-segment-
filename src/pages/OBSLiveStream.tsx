@@ -25,18 +25,16 @@ export default function OBSLiveStream({ setFullScreenView }: { setFullScreenView
             setStreamKey(profile.obs_stream_key);
             setActiveStreamKey(profile.obs_stream_key);
           } else {
-            // Fallback generation if no key exists
-            const fallbackKey = `live_${user.uid.slice(0, 8)}_123456`;
-            setStreamKey(fallbackKey);
-            setActiveStreamKey(fallbackKey);
+            const generatedKey = `live_${user.uid.slice(0, 8)}`;
+            setStreamKey(generatedKey);
+            setActiveStreamKey(generatedKey);
           }
         } catch (e) {
           console.error("Error fetching stream key:", e);
         }
       } else {
-        const guestKey = 'live_guest_123456';
-        setStreamKey(guestKey);
-        setActiveStreamKey(guestKey);
+        setStreamKey('');
+        setActiveStreamKey('');
       }
     };
     

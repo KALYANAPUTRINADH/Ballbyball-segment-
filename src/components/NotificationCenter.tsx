@@ -39,42 +39,64 @@ export function NotificationCenter({ setFullScreenView }: NotificationCenterProp
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const hasCheckedRenewalRef = useRef(false);
+
+  const toValidDate = (raw: any): Date | null => {
+    if (!raw) return null;
+    const d = typeof raw?.toDate === 'function'
+      ? raw.toDate()
+      : typeof raw?.seconds === 'number'
+      ? new Date(raw.seconds * 1000)
+      : new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : d;
+  };
+
   // Fetch notifications and profile
   useEffect(() => {
     if (!user?.uid) return;
+    let isMounted = true;
+    hasCheckedRenewalRef.current = false;
 
-    // Fetch user profile to read pro_expiration_date
-    dbService.get('profiles', user.uid).then((data) => {
-      setProfile(data);
-    });
+    dbService.get('profiles', user.uid)
+      .then((data) => {
+        if (isMounted) setProfile(data);
+      })
+      .catch((err) => {
+        console.warn('Error fetching profile in NotificationCenter:', err);
+      });
 
-    // Subscribe to notifications
     const unsubscribe = dbService.subscribe(
       'notifications',
       { user_id: user.uid },
       (data) => {
-        // Sort notifications by created_at descending
-        const sorted = (data as Notification[]).sort(
-          (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-        );
-        setNotifications(sorted);
+        const sorted = (data as Notification[]).sort((a, b) => {
+          const timeA = toValidDate(a.created_at)?.getTime() || 0;
+          const timeB = toValidDate(b.created_at)?.getTime() || 0;
+          return timeB - timeA;
+        });
+        if (isMounted) setNotifications(sorted);
       }
     );
 
-    return () => unsubscribe();
-  }, [user]);
+    return () => {
+      isMounted = false;
+      unsubscribe();
+    };
+  }, [user?.uid]);
 
   // Check and auto-generate expiration alert if approaching renewal
   useEffect(() => {
-    if (!user?.uid || !isPro || !profile?.pro_expiration_date) return;
+    if (!user?.uid || !isPro || !profile?.pro_expiration_date || hasCheckedRenewalRef.current) return;
 
-    const expiryDate = new Date(profile.pro_expiration_date);
+    const expiryDate = toValidDate(profile.pro_expiration_date);
+    if (!expiryDate) return;
+
     const today = new Date();
     const diffTime = expiryDate.getTime() - today.getTime();
     const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
 
-    // If subscription is expiring within 7 days, generate notification if it doesn't already exist
     if (diffDays > 0 && diffDays <= 7) {
+      hasCheckedRenewalRef.current = true;
       const alreadyHasAlert = notifications.some(
         (n) => n.type === 'subscription_renewal' && !n.is_read
       );
@@ -95,7 +117,7 @@ export function NotificationCenter({ setFullScreenView }: NotificationCenterProp
         });
       }
     }
-  }, [user, isPro, profile, notifications]);
+  }, [user?.uid, isPro, profile?.pro_expiration_date]);
 
   const unreadCount = notifications.filter((n) => !n.is_read).length;
 
@@ -141,52 +163,6 @@ export function NotificationCenter({ setFullScreenView }: NotificationCenterProp
       } else {
         setFullScreenView(notif.action_url);
       }
-    }
-  };
-
-  // Developer / Demo Simulator functions
-  const handleSimulateSubscriptionRenewal = async () => {
-    if (!user?.uid) {
-      showToast('Please login first to simulate.');
-      return;
-    }
-    try {
-      const mockExpiry = new Date();
-      mockExpiry.setDate(mockExpiry.getDate() + 2); // Expiration in 2 days
-
-      await dbService.create('notifications', {
-        user_id: user.uid,
-        title: '⚠️ Pro Plan Approaching Renewal',
-        body: `Your Streamlify Pro Plan will renew on ${mockExpiry.toLocaleDateString()} (in 2 days). Enjoy uninterrupted advanced match statistics and live scoring features.`,
-        type: 'subscription_renewal',
-        is_read: false,
-        created_at: new Date().toISOString(),
-        action_url: 'Profile'
-      });
-      showToast('Simulated renewal reminder generated!');
-    } catch (err) {
-      showToast('Simulation failed', 'error');
-    }
-  };
-
-  const handleSimulateAnalyticsReady = async () => {
-    if (!user?.uid) {
-      showToast('Please login first to simulate.');
-      return;
-    }
-    try {
-      await dbService.create('notifications', {
-        user_id: user.uid,
-        title: '📊 New Advanced Analytics Ready!',
-        body: 'Great news! Your latest tournament match data has been analyzed. Deep neural performance insights and wagon-wheel overlays are now available in your Pro Dashboard.',
-        type: 'analytics_ready',
-        is_read: false,
-        created_at: new Date().toISOString(),
-        action_url: 'Pro Dashboard'
-      });
-      showToast('Simulated analytics notification generated!');
-    } catch (err) {
-      showToast('Simulation failed', 'error');
     }
   };
 
@@ -321,7 +297,7 @@ export function NotificationCenter({ setFullScreenView }: NotificationCenterProp
                           {notif.body}
                         </p>
                         <span className="text-[10px] text-slate-400 mt-2 block font-mono">
-                          {new Date(notif.created_at).toLocaleTimeString([], {
+                          {(toValidDate(notif.created_at) || new Date()).toLocaleTimeString([], {
                             hour: '2-digit',
                             minute: '2-digit'
                           })}

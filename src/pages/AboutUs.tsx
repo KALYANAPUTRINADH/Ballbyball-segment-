@@ -153,7 +153,7 @@ export default function AboutUs() {
             Our support team is always here to assist tournament organizers, players, and media partners.
           </p>
           <a
-            href="mailto:support@streamlify.app"
+            href="mailto:support@streamlify.in"
             className="inline-block bg-[#d11a2a] hover:bg-red-700 text-white font-bold text-xs px-6 py-2.5 rounded-lg transition-colors shadow-sm"
           >
             Contact Support

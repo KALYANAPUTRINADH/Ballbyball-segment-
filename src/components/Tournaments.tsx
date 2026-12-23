@@ -6,6 +6,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { dbService } from '../lib/database';
 import { ProUpgradeModal } from './ProUpgradeModal';
 import { LocationSearchInput } from './LocationSearchInput';
+import { useToast } from './ToastContext';
 
 interface Tournament {
   id: number;
@@ -171,19 +172,29 @@ export function Tournaments({ activeSport, setFullScreenView }: { activeSport?: 
     }
   };
 
-  const handleDelete = async (id: number) => {
+  const [pendingDeleteTournamentId, setPendingDeleteTournamentId] = useState<number | null>(null);
+  const { showToast } = useToast();
+
+  const handleDelete = (id: number) => {
     if (!user) return;
-    if (window.confirm("Are you sure you want to delete this tournament?")) {
-      try {
-        const success = await dbService.remove('tournaments', id.toString());
-        if (success) {
-          setTournaments(tournaments.filter(t => t.id !== id));
-        } else {
-          alert("Failed to delete. You may not have permission.");
-        }
-      } catch (e) {
-        console.warn(e);
+    setPendingDeleteTournamentId(id);
+  };
+
+  const confirmDeleteTournament = async () => {
+    if (pendingDeleteTournamentId === null) return;
+    try {
+      const success = await dbService.remove('tournaments', pendingDeleteTournamentId.toString());
+      if (success) {
+        setTournaments(tournaments.filter(t => t.id !== pendingDeleteTournamentId));
+        showToast("Tournament deleted.");
+      } else {
+        showToast("Failed to delete. You may not have permission.", "error");
       }
+    } catch (e) {
+      console.warn(e);
+      showToast("Failed to delete tournament.", "error");
+    } finally {
+      setPendingDeleteTournamentId(null);
     }
   };
 
@@ -676,6 +687,18 @@ export function Tournaments({ activeSport, setFullScreenView }: { activeSport?: 
         onClose={() => setIsProModalOpen(false)} 
         featureName="Create Tournament" 
       />
+      {pendingDeleteTournamentId !== null && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[300] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+            <h3 className="text-base font-bold text-slate-900">Delete Tournament?</h3>
+            <p className="text-xs text-slate-600">Are you sure you want to permanently remove this tournament?</p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setPendingDeleteTournamentId(null)} className="px-4 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg">Cancel</button>
+              <button type="button" onClick={confirmDeleteTournament} className="px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-lg">Delete</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -58,14 +58,13 @@ export default function StreamingSetup({ setFullScreenView }: { setFullScreenVie
           if (profile && profile.obs_stream_key) {
             setObsStreamKey(profile.obs_stream_key);
           } else {
-            // Fallback to generated if missing
-            setObsStreamKey(`live_${user.uid.slice(0, 8)}_123456`);
+            setObsStreamKey(`live_${user.uid.slice(0, 8)}`);
           }
         } catch (e) {
           console.warn("Failed to load obs stream key:", e);
         }
       } else {
-        setObsStreamKey('live_guest_123456');
+        setObsStreamKey('');
       }
     };
     fetchStreamKey();

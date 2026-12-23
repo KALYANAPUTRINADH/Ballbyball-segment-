@@ -2,20 +2,21 @@ import React, { createContext, useContext, useState, useCallback, ReactNode, use
 import { X, Heart, Shield } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { dbService } from '../lib/database';
+import { PaymentSuccessHandler } from './PaymentSuccessHandler';
 
 interface ToastContextType {
-  showToast: (message: string) => void;
+  showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
 
 const ToastContext = createContext<ToastContextType | undefined>(undefined);
 
 export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
   const [liveStreamAlert, setLiveStreamAlert] = useState<any>(null);
 
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const showToast = useCallback((message: string) => {
-    setToast(message);
+  const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success') => {
+    setToast({ message, type });
     if (timeoutRef.current) {
       clearTimeout(timeoutRef.current);
     }
@@ -28,7 +29,7 @@ export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     const handleFcmMessage = (e: Event) => {
       const customEvent = e as CustomEvent;
       if (customEvent.detail && customEvent.detail.title) {
-        showToast(`${customEvent.detail.title}: ${customEvent.detail.body}`);
+        showToast(`${customEvent.detail.title}: ${customEvent.detail.body}`, 'info');
       }
     };
     window.addEventListener('fcm-message', handleFcmMessage);
@@ -53,8 +54,12 @@ export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       
       {/* Simple standard toast */}
       {toast && (
-        <div className="fixed bottom-24 left-1/2 transform -translate-x-1/2 bg-gray-800 text-white px-4 py-2 rounded-full text-sm shadow-lg z-[100] transition-opacity duration-300 whitespace-nowrap">
-          {toast}
+        <div
+          className={`fixed bottom-24 left-1/2 transform -translate-x-1/2 text-white px-4 py-2 rounded-full text-sm shadow-lg z-[100] transition-opacity duration-300 max-w-[90vw] text-center ${
+            toast.type === 'error' ? 'bg-red-600' : toast.type === 'info' ? 'bg-indigo-600' : 'bg-gray-800'
+          }`}
+        >
+          {toast.message}
         </div>
       )}
 
@@ -121,23 +126,6 @@ export const useToast = () => {
   }
   return context;
 };
-
-export function PaymentSuccessHandler() {
-  const { showToast } = useToast();
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const urlParams = new URLSearchParams(window.location.search);
-      const isSuccessParam = urlParams.get('success') === 'true';
-      const isSuccessPath = window.location.pathname === '/success';
-
-      if (isSuccessParam || isSuccessPath) {
-        showToast('Payment successful! Your new features are now active.');
-        window.history.replaceState({}, document.title, '/');
-      }
-    }
-  }, [showToast]);
-  return null;
-}
 
 export function MatchLiveStreamNotifier({ onNotify }: { onNotify: (match: any) => void }) {
   const { user, userPreferences } = useAuth();

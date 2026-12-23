@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Users, Plus, Shield, ChevronRight, X, Loader2, Trash2, Heart, Search } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { dbService } from '../lib/database';
+import { useToast } from './ToastContext';
 
 interface Team {
   id: string;
@@ -160,19 +161,29 @@ export function Teams({ activeSport }: { activeSport?: string }) {
     }
   };
 
-  const handleDelete = async (id: string) => {
+  const [pendingDeleteTeamId, setPendingDeleteTeamId] = useState<string | null>(null);
+  const { showToast } = useToast();
+
+  const handleDelete = (id: string) => {
     if (!user) return;
-    if (window.confirm("Are you sure you want to delete this team?")) {
-      try {
-        const success = await dbService.remove('teams', id);
-        if (success) {
-          setTeams(teams.filter(t => t.id !== id));
-        } else {
-          alert("Failed to delete. You may not have permission.");
-        }
-      } catch (e) {
-        console.warn(e);
+    setPendingDeleteTeamId(id);
+  };
+
+  const confirmDeleteTeam = async () => {
+    if (!pendingDeleteTeamId) return;
+    try {
+      const success = await dbService.remove('teams', pendingDeleteTeamId);
+      if (success) {
+        setTeams(teams.filter(t => t.id !== pendingDeleteTeamId));
+        showToast("Team deleted.");
+      } else {
+        showToast("Failed to delete. You may not have permission.", "error");
       }
+    } catch (e) {
+      console.warn(e);
+      showToast("Failed to delete team.", "error");
+    } finally {
+      setPendingDeleteTeamId(null);
     }
   };
 
@@ -506,6 +517,18 @@ export function Teams({ activeSport }: { activeSport?: string }) {
                   ))
                 )}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {pendingDeleteTeamId && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[300] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+            <h3 className="text-base font-bold text-slate-900">Delete Team?</h3>
+            <p className="text-xs text-slate-600">Are you sure you want to permanently remove this team?</p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setPendingDeleteTeamId(null)} className="px-4 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg">Cancel</button>
+              <button type="button" onClick={confirmDeleteTeam} className="px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-lg">Delete</button>
             </div>
           </div>
         </div>

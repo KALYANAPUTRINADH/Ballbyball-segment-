@@ -40,11 +40,38 @@ service cloud.firestore {
     }
 
     // 3. PROFILES
+    function isSelfSubscriptionCancel(userId) {
+      return isOwner(userId)
+        && !incoming().diff(existing()).affectedKeys().hasAny(['role'])
+        && incoming().get('is_pro', false) == false
+        && incoming().get('subscription_status', '') == 'cancelled'
+        && incoming().get('pro_expiration_date', null) == null;
+    }
+
+    function isSelfSubscriptionUpdate(userId) {
+      return isOwner(userId)
+        && !incoming().diff(existing()).affectedKeys().hasAny(['role'])
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'is_pro', 'subscription_status', 'pro_expiration_date',
+          'plan_interval', 'cancelled_at', 'payment_provider',
+          'last_payment_reference', 'updated_at'
+        ])
+        && incoming().get('is_pro', false) is bool
+        && incoming().get('subscription_status', 'active') in ['active', 'cancelled', 'expired']
+        && (!('plan_interval' in incoming()) || incoming().plan_interval in ['monthly', 'yearly'])
+        && (!('pro_expiration_date' in incoming()) || incoming().pro_expiration_date == null || (incoming().pro_expiration_date is string && incoming().pro_expiration_date.size() <= 64))
+        && (!('payment_provider' in incoming()) || (incoming().payment_provider is string && incoming().payment_provider.size() <= 64))
+        && (!('last_payment_reference' in incoming()) || (incoming().last_payment_reference is string && incoming().last_payment_reference.size() <= 128));
+    }
+
     match /profiles/{userId} {
       allow read: if true;
-      allow create: if isOwner(userId);
-      allow update: if isAdmin() || (isOwner(userId) && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'is_pro', 'pro_expiration_date'])));
-      allow delete: if isAdmin();
+      allow create: if isAdmin() || (isOwner(userId) && incoming().get('role', 'user') != 'admin' && incoming().get('is_pro', false) == false);
+      allow update: if isAdmin()
+        || (isOwner(userId) && (!incoming().diff(existing()).affectedKeys().hasAny(['role', 'is_pro', 'pro_expiration_date'])))
+        || isSelfSubscriptionUpdate(userId)
+        || isSelfSubscriptionCancel(userId);
+      allow delete: if isAdmin() || isOwner(userId);
     }
 
     // 4. LOOKING POSTS
@@ -176,15 +203,15 @@ service cloud.firestore {
       allow read, write: if isMock() || isSignedIn();
     }
 
-    // 13. PASSKEYS & CHALLENGES
+    // 13. PASSKEYS & CHALLENGES (Server-only collections; Admin SDK bypasses rules)
     match /challenges/{id} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
     match /auth_challenges/{id} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
     match /passkeys/{id} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
     // 14. CALENDAR EVENTS
     match /calendar_events/{id} {
@@ -521,6 +548,65 @@ service cloud.firestore {
       allow get, list: if isMock() || isAdmin() || resource.data.is_active == true;
       allow create, update: if isAdmin() && isValidStoreId(accountId) && isValidStorePayoutAccount(incoming());
       allow delete: if isAdmin();
+    }
+
+    // 16. SUPPORT TICKETS
+    function isValidSupportTicket(data) {
+      return data.keys().hasAll(['ticket_number', 'user_id', 'subject', 'message', 'status'])
+        && data.keys().hasOnly([
+          'id', 'ticket_number', 'user_id', 'user_name', 'user_email',
+          'category', 'subject', 'message', 'status', 'admin_reply',
+          'created_at', 'updated_at'
+        ])
+        && data.ticket_number is string && data.ticket_number.size() >= 3 && data.ticket_number.size() <= 40
+        && data.user_id is string && data.user_id.size() >= 1 && data.user_id.size() <= 128
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 160
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 2000
+        && data.status in ['open', 'in_progress', 'resolved']
+        && (!('user_name' in data) || (data.user_name is string && data.user_name.size() <= 120))
+        && (!('user_email' in data) || (data.user_email is string && data.user_email.size() <= 160))
+        && (!('category' in data) || data.category in ['scoring', 'streaming', 'store', 'billing', 'tournament', 'account', 'general'])
+        && (!('admin_reply' in data) || (data.admin_reply is string && data.admin_reply.size() <= 2000))
+        && (!('created_at' in data) || (data.created_at is string && data.created_at.size() <= 64))
+        && (!('updated_at' in data) || (data.updated_at is string && data.updated_at.size() <= 64));
+    }
+
+    match /support_tickets/{ticketId} {
+      allow get: if isMock() || isAdmin() || (isSignedIn() && existing().user_id == request.auth.uid);
+      allow list: if isMock() || isAdmin() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow create: if isValidSupportTicket(incoming()) && incoming().status == 'open' && (
+        isMock() || isAdmin() || (isSignedIn() && incoming().user_id == request.auth.uid)
+      );
+      allow update: if isValidSupportTicket(incoming()) && isAdmin();
+      allow delete: if isMock() || isAdmin() || (isSignedIn() && existing().user_id == request.auth.uid);
+    }
+
+    // 17. COACH PORTAL PLANS
+    function isValidCoachPlan(data) {
+      return data.keys().hasAll(['owner_id', 'title', 'strategy_type', 'notes'])
+        && data.keys().hasOnly(['id', 'owner_id', 'title', 'sport_type', 'strategy_type', 'notes', 'created_at', 'updated_at'])
+        && data.owner_id is string && data.owner_id.size() >= 1 && data.owner_id.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.strategy_type in ['strategy', 'scouting']
+        && data.notes is string && data.notes.size() >= 1 && data.notes.size() <= 2000
+        && (!('sport_type' in data) || (data.sport_type is string && data.sport_type.size() <= 60))
+        && (!('created_at' in data) || (data.created_at is string && data.created_at.size() <= 64))
+        && (!('updated_at' in data) || (data.updated_at is string && data.updated_at.size() <= 64));
+    }
+
+    match /coach_plans/{planId} {
+      allow get, list: if isMock() || isAdmin() || (isSignedIn() && resource.data.owner_id == request.auth.uid);
+      allow create: if isValidCoachPlan(incoming()) && (
+        isMock() || isAdmin() || (isSignedIn() && incoming().owner_id == request.auth.uid)
+      );
+      allow update: if isValidCoachPlan(incoming()) && (
+        isMock() || isAdmin() || (
+          isSignedIn() &&
+          existing().owner_id == request.auth.uid &&
+          incoming().owner_id == existing().owner_id
+        )
+      );
+      allow delete: if isMock() || isAdmin() || (isSignedIn() && existing().owner_id == request.auth.uid);
     }
   }
 }

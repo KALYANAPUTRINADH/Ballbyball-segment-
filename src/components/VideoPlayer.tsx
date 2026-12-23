@@ -30,7 +30,7 @@ if (flvjs.LoggingControl) {
   flvjs.LoggingControl.enableError = false;
 }
 
-export type StreamSourceMode = 'auto' | 'camera' | 'screen' | 'url' | 'flv' | 'sample';
+export type StreamSourceMode = 'auto' | 'camera' | 'screen' | 'url' | 'flv';
 
 interface VideoPlayerProps {
   streamKey: string;
@@ -62,13 +62,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   // URL Input states
   const [customUrl, setCustomUrl] = useState<string>('');
   const [activeUrl, setActiveUrl] = useState<string>('');
-
-  // Sample Cricket Video List
-  const SAMPLE_VIDEOS = [
-    { title: 'Stadium Cricket Match (Sample 1)', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4' },
-    { title: 'High Latency Test Stream (Sample 2)', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4' },
-  ];
-  const [sampleVideoIndex, setSampleVideoIndex] = useState(0);
 
   // Helper to extract YouTube ID
   const getYouTubeId = (urlStr: string) => {
@@ -468,19 +461,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         </button>
 
         <button
-          onClick={() => handleModeChange('sample')}
-          title="Play Sample Live Stream"
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium transition-all ${
-            activeMode === 'sample' 
-              ? 'bg-emerald-600 text-white font-semibold shadow-md' 
-              : 'text-neutral-400 hover:text-white hover:bg-neutral-800'
-          }`}
-        >
-          <Tv className="w-3.5 h-3.5" />
-          <span>Demo Match</span>
-        </button>
-
-        <button
           onClick={() => handleModeChange('flv')}
           title="RTMP Stream Ingest"
           className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium transition-all ${
@@ -505,19 +485,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             title="YouTube Live Stream"
           />
         </div>
-      ) : activeMode === 'sample' ? (
-        /* Mode 2: Sample Match Video */
-        <video
-          className="w-full h-full object-contain"
-          src={SAMPLE_VIDEOS[sampleVideoIndex].url}
-          controls
-          autoPlay
-          loop
-          muted={isMuted}
-          playsInline
-        />
       ) : (
-        /* Mode 3: Standard Video element (Camera / Screen Share / FLV / HLS) */
+        /* Mode 2: Standard Video element (Camera / Screen Share / FLV / HLS) */
         <div className="relative w-full h-full flex items-center justify-center">
           
           {/* Waiting / Setup Overlay */}
@@ -559,28 +528,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                   </p>
                 </button>
 
-                {/* Action Card 3: Sample Match Stream */}
-                <button
-                  onClick={() => handleModeChange('sample')}
-                  className="bg-emerald-950/40 hover:bg-emerald-900/60 border border-emerald-800/60 p-3.5 rounded-xl text-left transition-all group flex flex-col justify-between"
-                >
-                  <div className="flex items-center gap-2 text-emerald-300 font-bold text-xs mb-1">
-                    <Tv className="w-4 h-4 text-emerald-400 group-hover:scale-110 transition-transform" />
-                    Option 3: Demo Match Feed
-                  </div>
-                  <p className="text-[11px] text-emerald-200/70 leading-relaxed">
-                    Play sample video immediately to preview live scores and graphics overlays.
-                  </p>
-                </button>
-
-                {/* Action Card 4: YouTube or URL */}
+                {/* Action Card 3: YouTube or URL */}
                 <button
                   onClick={() => handleModeChange('url')}
-                  className="bg-red-950/40 hover:bg-red-900/60 border border-red-800/60 p-3.5 rounded-xl text-left transition-all group flex flex-col justify-between"
+                  className="bg-red-950/40 hover:bg-red-900/60 border border-red-800/60 p-3.5 rounded-xl text-left transition-all group flex flex-col justify-between sm:col-span-2"
                 >
                   <div className="flex items-center gap-2 text-red-300 font-bold text-xs mb-1">
                     <LinkIcon className="w-4 h-4 text-red-400 group-hover:scale-110 transition-transform" />
-                    Option 4: YouTube / Stream Link
+                    Option 3: YouTube / Stream Link
                   </div>
                   <p className="text-[11px] text-red-200/70 leading-relaxed">
                     Paste your YouTube Live link or HLS `.m3u8` video stream URL.

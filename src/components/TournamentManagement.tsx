@@ -10,6 +10,7 @@ import { ProUpgradeModal } from './ProUpgradeModal';
 import { useAuth } from '../contexts/AuthContext';
 import { auth } from '../lib/firebase';
 import { dbService } from '../lib/database';
+import { useToast } from './ToastContext';
 
 interface TournamentManagementProps {
   onBack: () => void;
@@ -67,6 +68,12 @@ export function TournamentManagement({ onBack, tournament, tournamentName = "Win
     fetchRegisteredTeams();
   }, []);
 
+  const { showToast } = useToast();
+  const [pendingRemoveTeam, setPendingRemoveTeam] = useState<string | null>(null);
+  const [showAlertModal, setShowAlertModal] = useState(false);
+  const [alertDraft, setAlertDraft] = useState('');
+  const [sendingAlert, setSendingAlert] = useState(false);
+
   const handleSave = async () => {
     if (!tournament) return;
     try {
@@ -76,9 +83,10 @@ export function TournamentManagement({ onBack, tournament, tournamentName = "Win
         onUpdate({ ...tournament, ...editForm });
       }
       setIsEditing(false);
+      showToast('Tournament details saved.');
     } catch (e) {
       console.error("Error saving tournament:", e);
-      alert("Failed to save changes.");
+      showToast("Failed to save changes.", "error");
     }
   };
 
@@ -90,12 +98,11 @@ export function TournamentManagement({ onBack, tournament, tournamentName = "Win
       const currentTeams = tournament.teamNames ? tournament.teamNames.split(',').map((t: string) => t.trim()).filter(Boolean) : [];
       
       if (currentTeams.includes(trimmedName)) {
-        alert("This team is already registered in the tournament.");
+        showToast("This team is already registered in the tournament.", "error");
         setAddingTeam(false);
         return;
       }
 
-      // If team doesn't exist globally in teams table, register it
       const teamExistsGlobally = allRegisteredTeams.some(t => t.name && t.name.trim().toLowerCase() === trimmedName.toLowerCase());
       if (!teamExistsGlobally && user) {
         try {
@@ -118,14 +125,12 @@ export function TournamentManagement({ onBack, tournament, tournamentName = "Win
       const updatedTeamsList = [...currentTeams, trimmedName];
       const updatedTeamNames = updatedTeamsList.join(', ');
       
-      // Update in database
       const tournamentIdStr = tournament.id.toString();
       await dbService.update('tournaments', tournamentIdStr, {
         teamNames: updatedTeamNames,
         teamsCount: updatedTeamsList.length
       });
 
-      // Update parent state
       const updatedTournament = {
         ...tournament,
         teamNames: updatedTeamNames,
@@ -138,34 +143,35 @@ export function TournamentManagement({ onBack, tournament, tournamentName = "Win
 
       setNewTeamName('');
       setShowAddTeam(false);
+      showToast(`Added "${trimmedName}" to tournament.`);
     } catch (error) {
       console.error("Error adding team to tournament:", error);
-      alert("Failed to add team. Please try again.");
+      showToast("Failed to add team. Please try again.", "error");
     } finally {
       setAddingTeam(false);
     }
   };
 
-  const handleRemoveTeam = async (teamToRemove: string) => {
-    if (!window.confirm(`Are you sure you want to remove "${teamToRemove}" from this tournament?`)) return;
+  const handleRemoveTeam = (teamToRemove: string) => {
+    setPendingRemoveTeam(teamToRemove);
+  };
+
+  const confirmRemoveTeam = async () => {
+    if (!pendingRemoveTeam) return;
     try {
-      // Get current teams from props
       const currentTeams = tournament?.teamNames 
         ? tournament.teamNames.split(',').map((t: string) => t.trim()).filter(Boolean) 
         : [];
       
-      const updatedTeamsList = currentTeams.filter((t: string) => t.toLowerCase() !== teamToRemove.toLowerCase());
+      const updatedTeamsList = currentTeams.filter((t: string) => t.toLowerCase() !== pendingRemoveTeam.toLowerCase());
       const updatedTeamNames = updatedTeamsList.join(', ');
       
-      // Update in database
       const tournamentIdStr = tournament.id.toString();
-      
       await dbService.update('tournaments', tournamentIdStr, {
         teamNames: updatedTeamNames,
         teamsCount: updatedTeamsList.length
       });
 
-      // Update parent state
       if (onUpdate) {
         onUpdate({
           ...tournament,
@@ -173,9 +179,11 @@ export function TournamentManagement({ onBack, tournament, tournamentName = "Win
           teamsCount: updatedTeamsList.length
         });
       }
+      showToast(`Removed "${pendingRemoveTeam}" from tournament.`);
+      setPendingRemoveTeam(null);
     } catch (error) {
       console.error("Error removing team from tournament:", error);
-      alert("Failed to remove team. Please try again.");
+      showToast("Failed to remove team. Please try again.", "error");
     }
   };
   
@@ -204,23 +212,33 @@ export function TournamentManagement({ onBack, tournament, tournamentName = "Win
   const [proFeatureName, setProFeatureName] = useState("Performance Dashboard");
   const tabs = ['Info', 'Teams', 'Standings', 'Matches', 'Brackets', 'Registrations', 'Statistics', 'Analytics', 'Performance'];
 
-  const handleSendAlert = async () => {
-    const alertMsg = prompt("Enter the push notification message to broadcast to all followers:");
-    if (!alertMsg) return;
+  const handleSendAlert = () => {
+    setAlertDraft('');
+    setShowAlertModal(true);
+  };
+
+  const submitAlertBroadcast = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!alertDraft.trim()) return;
     try {
+      setSendingAlert(true);
       const token = auth.currentUser ? await auth.currentUser.getIdToken() : '';
-      await fetch('/api/notify', {
+      const res = await fetch('/api/notify', {
         method: 'POST',
         headers: { 
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify({ matchId: tournament.id.toString(), title: `Tournament Alert: ${tournament.name}`, body: alertMsg })
+        body: JSON.stringify({ matchId: tournament.id.toString(), title: `Tournament Alert: ${tournament.name}`, body: alertDraft.trim() })
       });
-      alert("Push alert sent!");
+      if (!res.ok) throw new Error('Notification service unavailable');
+      showToast("Push alert sent!");
+      setShowAlertModal(false);
     } catch (e) {
       console.warn("Failed to send push alert", e);
-      alert("Failed to send alert.");
+      showToast("Failed to send alert.", "error");
+    } finally {
+      setSendingAlert(false);
     }
   };
 
@@ -871,11 +889,11 @@ export function TournamentManagement({ onBack, tournament, tournamentName = "Win
                 <button 
                   onClick={() => {
                     if (!scheduleTeamA || !scheduleTeamB) {
-                      alert("Please select both teams.");
+                      showToast("Please select both teams.", "error");
                       return;
                     }
                     if (scheduleTeamA === scheduleTeamB) {
-                      alert("Teams must be different.");
+                      showToast("Teams must be different.", "error");
                       return;
                     }
                     const newMatch = {
@@ -1116,6 +1134,41 @@ export function TournamentManagement({ onBack, tournament, tournamentName = "Win
         onClose={() => setIsProModalOpen(false)} 
         featureName={proFeatureName} 
       />
+      {pendingRemoveTeam && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[300] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+            <h3 className="text-base font-bold text-slate-900">Remove Team?</h3>
+            <p className="text-xs text-slate-600">
+              Remove &quot;{pendingRemoveTeam}&quot; from this tournament?
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setPendingRemoveTeam(null)} className="px-4 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg">Cancel</button>
+              <button type="button" onClick={confirmRemoveTeam} className="px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-lg">Remove</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {showAlertModal && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[300] flex items-center justify-center p-4">
+          <form onSubmit={submitAlertBroadcast} className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+            <h3 className="text-base font-bold text-slate-900">Broadcast Push Alert</h3>
+            <textarea
+              value={alertDraft}
+              onChange={(e) => setAlertDraft(e.target.value)}
+              placeholder="Enter notification message for tournament followers..."
+              rows={3}
+              required
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowAlertModal(false)} className="px-4 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg">Cancel</button>
+              <button type="submit" disabled={sendingAlert} className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg disabled:opacity-60">
+                {sendingAlert ? 'Sending...' : 'Send Alert'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

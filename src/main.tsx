@@ -4,6 +4,7 @@ import App from './App.tsx';
 import './index.css';
 import { AuthProvider } from './contexts/AuthContext';
 import { ToastProvider } from './components/ToastContext';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 // Global Fetch Interceptor for CSRF Token Protection
 const originalFetch = window.fetch;
@@ -127,11 +128,13 @@ const init = async () => {
 
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <AuthProvider>
-        <ToastProvider>
-          <App />
-        </ToastProvider>
-      </AuthProvider>
+      <ErrorBoundary>
+        <AuthProvider>
+          <ToastProvider>
+            <App />
+          </ToastProvider>
+        </AuthProvider>
+      </ErrorBoundary>
     </StrictMode>,
   );
 };

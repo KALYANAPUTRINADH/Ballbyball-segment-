@@ -6,8 +6,8 @@ import { dbService } from '../lib/database';
 
 export function AIAnalytics() {
   const { user } = useAuth();
-  const [teamA, setTeamA] = useState('Mumbai');
-  const [teamB, setTeamB] = useState('Chennai');
+  const [teamA, setTeamA] = useState('Team A');
+  const [teamB, setTeamB] = useState('Team B');
   const [matchStats, setMatchStats] = useState<any>(null);
   const [activeSport, setActiveSport] = useState(localStorage.getItem('activeSport') || 'Cricket');
 
@@ -64,8 +64,10 @@ export function AIAnalytics() {
           const matchId = localStorage.getItem('active_match_id');
           if (matchId) {
             const data = await dbService.get('matches', matchId);
-            if (data && (data as any).runs) {
+            if (data) {
               setMatchStats(data);
+              if ((data as any).team_a) setTeamA((data as any).team_a);
+              if ((data as any).team_b) setTeamB((data as any).team_b);
             }
           }
         } catch (e) {
@@ -280,25 +282,27 @@ export function AIAnalytics() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-sm">
           <h3 className="text-lg font-semibold text-slate-900 flex items-center mb-4">
-            <Video className="w-5 h-5 mr-2 text-rose-500" /> Match Analysis ({teamA} vs {teamB})
+            <Video className="w-5 h-5 mr-2 text-rose-500" /> Match Feed ({teamA} vs {teamB})
           </h3>
-          <div className="aspect-video bg-slate-900 rounded-lg overflow-hidden relative group mb-4">
-            <div className="absolute inset-0 flex items-center justify-center">
-               <div className="w-12 h-12 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center cursor-pointer hover:bg-white/30 transition-colors">
-                 <div className="w-0 h-0 border-t-8 border-t-transparent border-l-12 border-l-white border-b-8 border-b-transparent ml-1"></div>
-               </div>
+          {matchStats?.videoUrl ? (
+            <div className="aspect-video bg-slate-900 rounded-lg overflow-hidden relative mb-4">
+              <video src={matchStats.videoUrl} controls className="w-full h-full object-contain" />
             </div>
-            <div className="absolute bottom-2 left-2 right-2 bg-black/60 backdrop-blur-sm text-white text-xs px-2 py-1.5 rounded flex items-center justify-between">
-              <span className="flex items-center"><Crosshair className="w-3 h-3 mr-1 text-rose-400" /> Tracking active</span>
-              <span className="font-mono">14:22 / 45:00</span>
-            </div>
-          </div>
-          <div className="space-y-3">
-            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
-              <p className="text-xs text-slate-600">
-                Live computer vision camera tracking is analyzing player movements and ball trajectory.
+          ) : (
+            <div className="aspect-video bg-slate-900 rounded-lg overflow-hidden relative mb-4 flex flex-col items-center justify-center p-6 text-center">
+              <Crosshair className="w-8 h-8 text-slate-500 mb-2" />
+              <p className="text-sm font-semibold text-slate-200">No Active Video Feed Attached</p>
+              <p className="text-xs text-slate-400 mt-1 max-w-xs">
+                Open a match in Live Scoring or Video Segmentation to attach a camera or broadcast feed.
               </p>
             </div>
+          )}
+          <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+            <p className="text-xs text-slate-600">
+              {matchStats
+                ? `Connected to match ${matchStats.team_a || teamA} vs ${matchStats.team_b || teamB}${matchStats.venue ? ` at ${matchStats.venue}` : ''}.`
+                : 'Select or start an active match to display live match telemetry here.'}
+            </p>
           </div>
         </div>
 
@@ -306,28 +310,44 @@ export function AIAnalytics() {
           <h3 className="text-lg font-semibold text-slate-900 flex items-center mb-4">
             <BarChart3 className="w-5 h-5 mr-2 text-indigo-500" /> Match Context
           </h3>
-          <div className="space-y-4">
-            <div className="flex justify-between items-end border-b border-slate-100 pb-2">
-              <div>
-                <div className="text-sm text-slate-500 font-medium">Current Phase</div>
-                <div className="text-lg font-bold text-slate-800">Middle Overs</div>
+          {matchStats ? (
+            <div className="space-y-4">
+              <div className="flex justify-between items-end border-b border-slate-100 pb-3">
+                <div>
+                  <div className="text-xs text-slate-500 font-medium uppercase tracking-wider">Match Status</div>
+                  <div className="text-lg font-bold text-slate-800">{matchStats.status || 'Active'}</div>
+                </div>
+                <div className="text-right">
+                  <div className="text-xs text-slate-500 font-medium uppercase tracking-wider">Scoreline</div>
+                  <div className="text-lg font-bold text-emerald-700 font-mono">
+                    {matchStats.runs !== undefined
+                      ? `${matchStats.runs}/${matchStats.wickets ?? 0} (${matchStats.overs ?? 0}.${matchStats.balls ?? 0})`
+                      : `${matchStats.scoreA ?? 0} - ${matchStats.scoreB ?? 0}`}
+                  </div>
+                </div>
               </div>
-              <div className="text-right">
-                <div className="text-sm text-slate-500 font-medium">Win Probability</div>
-                <div className="text-lg font-bold text-emerald-600">62% {teamA}</div>
+              <p className="text-sm leading-relaxed text-slate-700">
+                {matchStats.runs !== undefined
+                  ? `${matchStats.team_a || teamA} are at ${matchStats.runs}/${matchStats.wickets ?? 0} in ${matchStats.overs ?? 0}.${matchStats.balls ?? 0} overs.`
+                  : `${matchStats.team_a || teamA} (${matchStats.scoreA ?? 0}) vs ${matchStats.team_b || teamB} (${matchStats.scoreB ?? 0}).`}
+              </p>
+              <div className="text-xs text-slate-500 font-mono">
+                Synced directly from Firestore `matches` telemetry
               </div>
             </div>
-             <p className="text-sm italic font-serif leading-relaxed text-slate-700">
-               {matchStats ? `The match is currently ${matchStats.runs}/${matchStats.wickets}. The run rate is looking steady as they look to build a strong total.` : "Waiting for live match context..."}
-             </p>
-             <div className="mt-3 text-xs text-emerald-600 font-mono">
-               Generated via LLM + Whisper
-             </div>
-          </div>
+          ) : (
+            <div className="py-10 text-center bg-slate-50 rounded-lg border border-dashed border-slate-200 px-4">
+              <BarChart3 className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+              <p className="text-sm font-semibold text-slate-700">No Active Match Selected</p>
+              <p className="text-xs text-slate-500 mt-1">
+                Start or open a match to view live scoring phase and telemetry metrics.
+              </p>
+            </div>
+          )}
         </div>
       </div>
       
-      <PerformanceMetrics activeSport={activeSport} />
+      <PerformanceMetrics activeSport={activeSport} playerStats={playerStats} />
 
       <div className="bg-white rounded-xl p-6 border border-slate-200 shadow-sm">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-6 gap-4">

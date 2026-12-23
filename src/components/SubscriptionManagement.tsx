@@ -15,42 +15,66 @@ export function SubscriptionManagement() {
   const [expandedFaq, setExpandedFaq] = useState<number | null>(null);
 
   useEffect(() => {
-    if (user) {
-      fetchProfile();
-    }
-  }, [user]);
-
-  const fetchProfile = async () => {
-    try {
-      setLoading(true);
-      const data = await dbService.get('profiles', user.uid);
-      setProfile(data);
-    } catch (error) {
-      console.error("Error fetching profile:", error);
-    } finally {
+    if (!user?.uid) {
+      setProfile(null);
       setLoading(false);
+      return;
     }
-  };
+
+    setLoading(true);
+    let isMounted = true;
+
+    dbService.get('profiles', user.uid)
+      .then((data) => {
+        if (isMounted) {
+          setProfile(data);
+          setLoading(false);
+        }
+      })
+      .catch((error) => {
+        console.error('Error fetching profile:', error);
+        if (isMounted) setLoading(false);
+      });
+
+    const unsubscribe = dbService.subscribeDoc('profiles', user.uid, (data) => {
+      if (isMounted) {
+        setProfile(data);
+        setLoading(false);
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      unsubscribe();
+    };
+  }, [user?.uid]);
+
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
 
   const handleCancelSubscription = async () => {
-    if (!confirm('Are you sure you want to cancel your subscription? You will lose access to all Pro features immediately.')) return;
-    
+    if (!user?.uid) {
+      showToast('Please sign in to manage your subscription.', 'error');
+      return;
+    }
+
     try {
       setIsCancelling(true);
-      // Revoke pro status and stop features immediately upon cancellation
-      await dbService.update('profiles', user.uid, { 
+      const nowIso = new Date().toISOString();
+      const cancelPayload = {
         subscription_status: 'cancelled',
         is_pro: false,
-        pro_expiration_date: null
-      });
-      
+        pro_expiration_date: null,
+        cancelled_at: nowIso,
+        updated_at: nowIso
+      };
+
+      await dbService.update('profiles', user.uid, cancelPayload);
+      setProfile((prev: any) => ({ ...(prev || { id: user.uid, uid: user.uid }), ...cancelPayload }));
+      setShowCancelConfirm(false);
       showToast('Subscription cancelled. Pro features have been disabled.');
-      // Refresh
-      fetchProfile();
-      setTimeout(() => window.location.reload(), 1000);
-    } catch (error) {
-      console.error("Error cancelling subscription:", error);
-      showToast('Error cancelling subscription', 'error');
+    } catch (error: any) {
+      console.error('Error cancelling subscription:', error);
+      showToast(error?.message ? `Error cancelling subscription: ${error.message}` : 'Error cancelling subscription', 'error');
     } finally {
       setIsCancelling(false);
     }
@@ -64,29 +88,47 @@ export function SubscriptionManagement() {
     return <div className="p-6 text-center text-slate-500 animate-pulse">Loading subscription details...</div>;
   }
 
-  const expirationDate = profile?.pro_expiration_date ? new Date(profile.pro_expiration_date).toLocaleDateString() : 'N/A';
+  const formatBillingDate = (raw: any): string | null => {
+    if (!raw) return null;
+    const d = typeof raw?.toDate === 'function'
+      ? raw.toDate()
+      : typeof raw?.seconds === 'number'
+      ? new Date(raw.seconds * 1000)
+      : new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString();
+  };
+
+  const expirationDate = formatBillingDate(profile?.pro_expiration_date) || 'N/A';
+  const cancelledDate = formatBillingDate(profile?.cancelled_at);
   const isCancelled = profile?.subscription_status === 'cancelled';
+  const hasActivePro = Boolean(isPro && !isCancelled);
+  const planIntervalLabel =
+    profile?.plan_interval === 'yearly'
+      ? 'Yearly Plan'
+      : profile?.plan_interval === 'monthly'
+      ? 'Monthly Plan'
+      : null;
 
   const faqs = [
     {
       question: "What is included in the Streamlify Pro plan?",
-      answer: "Pro unlocks our complete suite of premium cricket broadcasting tools: advanced AI match analytics, dynamic wagon-wheel overlays, customizable high-fidelity scoreboard themes for live streams, multi-camera broadcasting configurations, and prioritized high-bandwidth video rendering."
+      answer: "Pro unlocks our complete suite of multi-sport scoring and broadcasting tools: advanced AI match analytics, dynamic wagon-wheel overlays, customizable high-fidelity scoreboard themes for live streams across 15+ sports, tournament management, and high-bandwidth video rendering."
     },
     {
       question: "How do the $2.99/month and $29.90/year plans compare?",
-      answer: "Both plans grant full, unrestricted access to all Pro features globally. The Monthly plan ($2.99/mo) offers maximum flexibility, while the Yearly plan ($29.90/yr) saves you over 16% annually (equal to $2.49/mo) and guarantees non-stop global access for the entire year."
+      answer: "Both plans grant unrestricted access to all Pro features globally. The Monthly plan ($2.99/mo or ₹249/mo) offers maximum flexibility, while the Yearly plan ($29.90/yr or ₹2,490/yr) saves over 16% annually."
     },
     {
       question: "Can I upgrade, downgrade, or cancel at any time?",
-      answer: "Yes, absolutely! You have complete control. You can change your billing interval or cancel your subscription instantly using the controls in this panel. If you cancel, your subscription will end and your Pro features will stop immediately."
+      answer: "Yes. You can change your billing interval or cancel your subscription directly in this panel. If you cancel, your Pro features stop immediately with no further charges."
     },
     {
       question: "Is my payment information secure?",
-      answer: "We take your security very seriously. All transactions are securely processed and encrypted through our integrated Stripe payment gateway. Your sensitive credit card numbers never touch or reside on our servers."
+      answer: "All Pro subscription payments are processed securely through encrypted Stripe and Razorpay gateways. Streamlify never stores raw card details on our servers."
     },
     {
       question: "Are there any hidden costs or streaming limits?",
-      answer: "No, there are no hidden fees. All cloud storage for match archives, stream hosting bandwidth, and analytical compute resources are fully covered under your selected flat-rate plan."
+      answer: "No. Cloud storage for match archives, broadcast overlay endpoints, and scoring sync are included under your selected plan."
     }
   ];
 
@@ -103,43 +145,48 @@ export function SubscriptionManagement() {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5 bg-slate-50 rounded-xl border border-slate-100">
           <div>
             <p className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-1">Current Plan</p>
-            <div className="flex items-center">
-              <span className={`text-2xl font-black ${isPro ? 'text-indigo-600' : 'text-slate-700'}`}>
-                {isPro ? 'Pro Member' : 'Free Plan'}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`text-2xl font-black ${hasActivePro ? 'text-indigo-600' : 'text-slate-700'}`}>
+                {hasActivePro ? 'Pro Member' : 'Free Plan'}
               </span>
-              {isPro && !isCancelled && (
-                <span className="ml-3 px-2.5 py-1 bg-emerald-100 text-emerald-700 text-xs font-bold rounded-lg border border-emerald-200">
+              {hasActivePro && (
+                <span className="px-2.5 py-1 bg-emerald-100 text-emerald-700 text-xs font-bold rounded-lg border border-emerald-200">
                   Active
                 </span>
               )}
+              {hasActivePro && planIntervalLabel && (
+                <span className="px-2.5 py-1 bg-indigo-100 text-indigo-700 text-xs font-bold rounded-lg border border-indigo-200">
+                  {planIntervalLabel}
+                </span>
+              )}
               {isCancelled && (
-                <span className="ml-3 px-2.5 py-1 bg-red-100 text-red-700 text-xs font-bold rounded-lg border border-red-200">
+                <span className="px-2.5 py-1 bg-red-100 text-red-700 text-xs font-bold rounded-lg border border-red-200">
                   Cancelled
                 </span>
               )}
             </div>
-            {isPro && (
+            {hasActivePro && (
               <p className="text-sm text-slate-600 mt-2 flex items-center">
                 <Calendar className="w-4 h-4 mr-1.5 text-slate-400" />
                 Next billing date: <span className="font-semibold ml-1">{expirationDate}</span>
               </p>
             )}
-            {!isPro && (
+            {!hasActivePro && (
               <p className="text-sm text-slate-600 mt-2">
-                {isCancelled 
-                  ? "Your subscription was cancelled, and Pro access has been terminated. Upgrade again to restore all premium features." 
+                {isCancelled
+                  ? `Your subscription was cancelled${cancelledDate ? ` on ${cancelledDate}` : ''}, and Pro access has been terminated. Upgrade again to restore all premium features.`
                   : "Upgrade to Pro to unlock advanced analytics, exclusive tournaments, and more."}
               </p>
             )}
           </div>
           
           <div className="flex flex-col gap-2">
-            {!isPro ? (
+            {!hasActivePro ? (
               <button 
                 onClick={() => setShowUpgradeModal(true)}
                 className="px-6 py-2.5 bg-indigo-600 text-white rounded-xl font-bold text-sm hover:bg-indigo-700 transition-colors shadow-sm whitespace-nowrap"
               >
-                Upgrade to Pro
+                {isCancelled ? 'Reactivate Pro' : 'Upgrade to Pro'}
               </button>
             ) : (
               <>
@@ -149,15 +196,13 @@ export function SubscriptionManagement() {
                 >
                   Modify Plan
                 </button>
-                {!isCancelled && (
-                  <button 
-                    onClick={handleCancelSubscription}
-                    disabled={isCancelling}
-                    className="px-6 py-2.5 text-red-600 hover:bg-red-50 rounded-xl font-bold text-sm transition-colors whitespace-nowrap flex items-center justify-center"
-                  >
-                    {isCancelling ? <RefreshCw className="w-4 h-4 mr-2 animate-spin" /> : 'Cancel Subscription'}
-                  </button>
-                )}
+                <button
+                  onClick={() => setShowCancelConfirm(true)}
+                  disabled={isCancelling}
+                  className="px-6 py-2.5 text-red-600 hover:bg-red-50 rounded-xl font-bold text-sm transition-colors whitespace-nowrap flex items-center justify-center border border-red-200"
+                >
+                  {isCancelling ? <RefreshCw className="w-4 h-4 mr-2 animate-spin" /> : 'Cancel Subscription'}
+                </button>
               </>
             )}
           </div>
@@ -201,12 +246,48 @@ export function SubscriptionManagement() {
         </div>
       </div>
       
-      {/* Upgrade Modal Integration */}
-      <ProUpgradeModal 
-        isOpen={showUpgradeModal} 
-        onClose={() => setShowUpgradeModal(false)} 
-        featureName="Subscription Management" 
+      {/* Upgrade / Modify Modal Integration */}
+      <ProUpgradeModal
+        isOpen={showUpgradeModal}
+        onClose={() => setShowUpgradeModal(false)}
+        featureName="Subscription Management"
+        onUpdated={(updated) => setProfile(updated)}
       />
+
+      {showCancelConfirm && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[320] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-start space-x-3">
+              <div className="p-2 bg-red-100 text-red-600 rounded-xl shrink-0">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-bold text-slate-900 text-base">Cancel Pro Subscription?</h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  You will lose access to Pro Analytics, Tournament Hub, and broadcast tools immediately.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end space-x-2 pt-2">
+              <button
+                onClick={() => setShowCancelConfirm(false)}
+                disabled={isCancelling}
+                className="px-4 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+              >
+                Keep Pro Plan
+              </button>
+              <button
+                onClick={handleCancelSubscription}
+                disabled={isCancelling}
+                className="px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors flex items-center gap-1.5"
+              >
+                {isCancelling && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                <span>Confirm Cancellation</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

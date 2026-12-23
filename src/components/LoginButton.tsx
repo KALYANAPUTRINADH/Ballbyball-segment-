@@ -1,9 +1,11 @@
 import React from 'react';
 import { LogIn, LogOut, Phone } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from './ToastContext';
 
 export function LoginButton() {
   const { user, logOut } = useAuth();
+  const { showToast } = useToast();
 
   if (user) {
     return (
@@ -35,7 +37,7 @@ export function LoginButton() {
 
   return (
     <button 
-      onClick={() => alert('Please sign in via Profile page using your phone number.')}
+      onClick={() => showToast('Please sign in via Profile page using your phone number.', 'info')}
       className="flex items-center justify-center w-full space-x-2 p-3 bg-slate-700 hover:bg-slate-600 text-white rounded-lg transition-colors font-medium"
     >
       <LogIn className="w-4 h-4 shrink-0" />
